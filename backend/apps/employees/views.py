@@ -298,7 +298,7 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             stream.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
-        response['Content-Disposition'] = 'attachment; filename="workpulse_employee_template.xlsx"'
+        response['Content-Disposition'] = 'attachment; filename="arboris_group_employee_template.xlsx"'
         response['Access-Control-Expose-Headers'] = 'Content-Disposition'
         return response
 

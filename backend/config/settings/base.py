@@ -237,7 +237,7 @@ CSRF_TRUSTED_ORIGINS = config(
 
 # drf-spectacular
 SPECTACULAR_SETTINGS = {
-    'TITLE': 'WorkPulse API',
+    'TITLE': 'Arboris Group API',
     'DESCRIPTION': 'Workforce Management, Attendance, Payroll & Business Management SaaS API',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,

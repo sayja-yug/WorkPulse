@@ -432,7 +432,7 @@ export const Employees = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'workpulse_employee_template.xlsx';
+      a.download = 'arboris_group_employee_template.xlsx';
       document.body.appendChild(a);
       a.click();
       a.remove();

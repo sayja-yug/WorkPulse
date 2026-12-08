@@ -21,6 +21,7 @@ import { useAuth } from '../../context/AuthContext';
 import { canOpenPage } from '../../utils/access';
 import { ROLE_LABELS } from '../../utils/constants';
 import { Dropdown, DropdownItem, DropdownSeparator } from '../ui/Dropdown';
+import arborisMark from '../../assets/arboris-mark.webp';
 
 export const DashboardLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -205,10 +206,14 @@ export const DashboardLayout = () => {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded bg-zinc-950 text-white flex items-center justify-center font-black text-xs">
-                W
-              </div>
-              <span className="text-xs font-bold text-zinc-900 tracking-tight">WorkPulse</span>
+              <img
+                src={arborisMark}
+                alt="Arboris Group"
+                className="w-7 h-7 rounded-lg object-cover border border-[#d7cbb2] shrink-0"
+              />
+              <span className="text-xs font-bold text-zinc-900 tracking-tight" style={{ fontFamily: 'Georgia, Cambria, serif' }}>
+                Arboris Group
+              </span>
             </div>
           </div>
 

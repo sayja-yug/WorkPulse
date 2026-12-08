@@ -19,6 +19,7 @@ import {
   Sparkles,
   MapPin,
 } from 'lucide-react';
+import arborisLogo from '../assets/arboris-logo.webp';
 
 const DEMO_ACCOUNTS = [
   {
@@ -125,7 +126,7 @@ const DEMO_ACCOUNTS = [
     name: 'Alexander Pierce',
     email: 'superadmin@workpulse.com',
     companyId: 'PLATFORM_ADMIN',
-    branchName: 'WorkPulse Platform Governance',
+    branchName: 'Arboris Group Platform Governance',
     branchCode: 'SaaS Platform',
     desc: 'Platform master admin, tenant accounts & subscriptions',
   },
@@ -267,7 +268,7 @@ export const Login = () => {
 
     if (acc.companyId === 'PLATFORM_ADMIN') {
       setSelectedCompanyId('PLATFORM_ADMIN');
-      setAutoDetectedCompany({ name: 'WorkPulse Platform Governance (Super Admin)' });
+      setAutoDetectedCompany({ name: 'Arboris Group Platform Governance (Super Admin)' });
     } else {
       const targetCompany = companies.find((c) =>
         c.name.toLowerCase().includes(acc.companyKey === 'apex' ? 'apex' : 'trinetra')
@@ -291,15 +292,21 @@ export const Login = () => {
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-3 sm:p-6 relative select-none">
       <div className="max-w-4xl w-full grid md:grid-cols-2 bg-white rounded-2xl shadow-modal overflow-hidden border border-zinc-800 transition-colors">
         {/* Left: Enterprise Workforce Branding */}
-        <div className="bg-black p-6 sm:p-8 text-white flex flex-col justify-between border-b md:border-b-0 md:border-r border-zinc-800">
+        <div className="bg-[#163b2c] p-6 sm:p-8 text-white flex flex-col justify-between border-b md:border-b-0 md:border-r border-[#244d3c]">
           <div>
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 rounded-xl bg-white text-zinc-950 flex items-center justify-center font-black text-xl shadow-xs">
-                W
+            <div className="mb-6 flex items-center gap-4">
+              <div className="bg-[#fbf7ee] rounded-xl p-2 border border-[#d7cbb2] shadow-md shrink-0">
+                <img
+                  src={arborisLogo}
+                  alt="Arboris Group"
+                  className="h-20 sm:h-24 w-auto object-contain rounded-lg"
+                />
               </div>
               <div>
-                <h2 className="text-xl font-bold tracking-tight text-white">WorkPulse</h2>
-                <p className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white" style={{ fontFamily: 'Georgia, Cambria, serif' }}>
+                  Arboris Group
+                </h2>
+                <p className="text-[10px] text-[#c7d7c0] font-semibold uppercase tracking-wider mt-1">
                   Enterprise Workforce SaaS
                 </p>
               </div>
@@ -440,7 +447,7 @@ export const Login = () => {
                       </optgroup>
                       <optgroup label="Platform Administration">
                         <option value="PLATFORM_ADMIN">
-                          WorkPulse Global (Platform / Super Admin)
+                          Arboris Group Global (Platform / Super Admin)
                         </option>
                       </optgroup>
                     </select>
@@ -737,7 +744,7 @@ export const Login = () => {
           )}
 
           <p className="text-center text-[11px] text-zinc-400 mt-4">
-            Protected by WorkPulse Multi-Tenant Identity Engine
+            Protected by Arboris Group Multi-Tenant Identity Engine
           </p>
         </div>
       </div>

@@ -89,7 +89,7 @@ class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
                         'status': Invoice.Status.PAID,
                         'due_date': sub.current_period_start,
                         'paid_at': timezone.now(),
-                        'notes': f"WorkPulse {sub.plan.name} Enterprise Subscription License for {business.name}"
+                        'notes': f"Arboris Group {sub.plan.name} Enterprise Subscription License for {business.name}"
                     }
                 )
                 qs = Invoice.objects.filter(business=business)

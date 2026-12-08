@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { Building2, ArrowRight, Plus, LogOut, ShieldCheck } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button';
+import arborisMark from '../assets/arboris-mark.webp';
 
 export const BusinessSelection = () => {
   const { user, businesses, selectBusiness, createBusiness, logout } = useAuth();
@@ -35,14 +36,16 @@ export const BusinessSelection = () => {
   return (
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-3 sm:p-6 relative select-none">
       <div className="max-w-2xl w-full bg-white rounded-2xl shadow-modal border border-zinc-200 overflow-hidden transition-colors">
-        <div className="bg-black px-5 sm:px-6 py-4 sm:py-5 text-white flex items-center justify-between border-b border-zinc-800">
+        <div className="bg-[#163b2c] px-5 sm:px-6 py-4 sm:py-5 text-white flex items-center justify-between border-b border-[#244d3c]">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-white text-zinc-950 flex items-center justify-center font-black text-lg shadow-xs">
-              W
-            </div>
+            <img
+              src={arborisMark}
+              alt="Arboris Group"
+              className="w-9 h-9 rounded-xl object-cover border border-[#d7cbb2] shadow-xs shrink-0"
+            />
             <div>
               <h2 className="text-base font-bold tracking-tight text-white leading-tight">Select Business Organization</h2>
-              <p className="text-xs text-zinc-400 mt-0.5">Signed in as {user?.email}</p>
+              <p className="text-xs text-[#c7d7c0] mt-0.5">Arboris Group • Signed in as {user?.email}</p>
             </div>
           </div>
           <button

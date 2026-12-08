@@ -2,7 +2,6 @@ import { canOpenPage } from '../../utils/access';
 import React, { useState, useEffect, useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
-  Activity,
   LayoutDashboard,
   Building2,
   Users,
@@ -31,6 +30,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS, ROLE_BADGE_COLORS } from '../../utils/constants';
 import { UI_LABELS } from '../../constants/labels';
 import { Modal } from '../ui/Modal';
+import arborisMark from '../../assets/arboris-mark.webp';
 
 export const Sidebar = ({
   isOpen = false,
@@ -302,13 +302,13 @@ export const Sidebar = ({
       {/* 1. Header: Brand & Notification Quick Action */}
       <div className={`h-16 px-4 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950 shrink-0 ${isCollapsed ? 'lg:justify-center lg:px-2' : 'sm:px-5'}`}>
         <div className="flex items-center gap-3 min-w-0">
-          <div className="brand-mark flex items-center justify-center shrink-0" aria-hidden="true">
-            <Activity size={24} strokeWidth={1.8} />
+          <div className="brand-mark flex items-center justify-center shrink-0">
+            <img src={arborisMark} alt="Arboris Group" className="w-full h-full object-cover" />
           </div>
           {!isCollapsed && (
             <div className="min-w-0">
-              <h1 className="brand-wordmark text-white leading-none truncate">
-                WorkPulse
+              <h1 className="brand-wordmark text-white leading-none whitespace-nowrap">
+                Arboris Group
               </h1>
               <p className="text-[10px] text-zinc-400 font-medium tracking-wider uppercase mt-1 leading-none">
                 Enterprise HRMS
@@ -417,7 +417,7 @@ export const Sidebar = ({
                   </div>
 
                   <div className="p-2 bg-zinc-50 border-t border-zinc-100 flex items-center justify-between text-[11px]">
-                    <span className="text-[10px] font-medium text-zinc-400">WorkPulse Hub</span>
+                    <span className="text-[10px] font-medium text-zinc-400">Arboris Group Hub</span>
                     <button
                       type="button"
                       onClick={() => setShowNotifications(false)}

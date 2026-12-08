@@ -36,7 +36,7 @@ const ProtectedRoute = ({ children }) => {
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
-        <Loader message="Loading WorkPulse Session..." size="lg" />
+        <Loader message="Loading Arboris Group Session..." size="lg" />
       </div>
     );
   }

@@ -144,16 +144,16 @@
   box-shadow: inset 3px 0 #b9ceaa;
 }
 .brand-mark {
-  height: 34px;
-  width: 34px;
-  color: #e1e9c9;
-  background: #31553f;
-  border: 1px solid #70876c;
+  height: 36px;
+  width: 36px;
+  background: #fbf7ee;
+  border: 1px solid #d7cbb2;
   border-radius: 10px;
+  overflow: hidden;
 }
 .brand-wordmark {
-  font: 24px/1 Georgia, Cambria, serif;
-  letter-spacing: -.045em;
+  font: 18px/1.1 Georgia, Cambria, serif;
+  letter-spacing: -.03em;
 }
 .dashboard-welcome {
   position: relative;

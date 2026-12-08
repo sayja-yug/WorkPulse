@@ -110,8 +110,8 @@ class EmployeeService:
             )
             if initial_password:
                 send_mail(
-                    f'Your {business.name} WorkPulse account',
-                    f'Use {email} and the initial password {initial_password} to sign in to WorkPulse. Change your password after signing in.',
+                    f'Your {business.name} Arboris Group account',
+                    f'Use {email} and the initial password {initial_password} to sign in to Arboris Group. Change your password after signing in.',
                     None, [email],
                 )
             validated_data['user'] = user

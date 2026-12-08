@@ -86,7 +86,7 @@ export const Subscription = () => {
             <span>Subscription &amp; Licensing</span>
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Active WorkPulse SaaS plan, license entitlements, and billing invoices for {companyName}
+            Active Arboris Group SaaS plan, license entitlements, and billing invoices for {companyName}
           </p>
         </div>
         <div className="flex items-center gap-2">

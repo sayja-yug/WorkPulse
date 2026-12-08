@@ -17,15 +17,11 @@ import {
   Settings,
   Terminal,
   X,
-  Bell,
-  CheckCheck,
   LogOut,
   ChevronDown,
   Plus,
-  Info,
   Check,
 } from 'lucide-react';
-import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS, ROLE_BADGE_COLORS } from '../../utils/constants';
 import { UI_LABELS } from '../../constants/labels';
@@ -65,71 +61,20 @@ export const Sidebar = ({
 
   const companyMenuRef = useRef(null);
 
-  // Notification Center State
-  const [notifications, setNotifications] = useState([]);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const notifDropdownRef = useRef(null);
-
   const isSuperAdmin = activeRole === 'SUPER_ADMIN' || user?.is_superuser;
   const isOwner = activeRole === 'BUSINESS_OWNER' || isSuperAdmin;
   const roleLabel = ROLE_LABELS[activeRole] || activeRole;
   const isEmployeeRole = activeRole === 'EMPLOYEE' || activeRole === 'FIELD_EMPLOYEE';
 
-  // Fetch Notifications
-  const fetchNotifications = async () => {
-    try {
-      const res = await api.get('/notifications/');
-      const data = res.data?.data || res.data?.results || res.data || [];
-      setNotifications(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.warn('Could not load notifications', err);
-    }
-  };
-
   useEffect(() => {
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000);
-    return () => clearInterval(interval);
-  }, [user, business]);
-
-  // Click Outside Handlers
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (companyMenuRef.current && !companyMenuRef.current.contains(e.target)) {
+    const handleClickOutside = (event) => {
+      if (companyMenuRef.current && !companyMenuRef.current.contains(event.target)) {
         setShowCompanyMenu(false);
-      }
-      if (notifDropdownRef.current && !notifDropdownRef.current.contains(e.target)) {
-        setShowNotifications(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
-
-  const handleMarkRead = async (id, e) => {
-    if (e) e.stopPropagation();
-    try {
-      await api.patch(`/notifications/${id}/read/`);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-      );
-    } catch {
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-      );
-    }
-  };
-
-  const handleMarkAllRead = async () => {
-    try {
-      await api.post('/notifications/mark-all-read/');
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    } catch {
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    }
-  };
 
   const handleCreateBusiness = async (e) => {
     e.preventDefault();
@@ -143,37 +88,6 @@ export const Sidebar = ({
       alert(err.response?.data?.error?.message || 'Failed to create new company');
     } finally {
       setCreatingBiz(false);
-    }
-  };
-
-  const formatNotifTime = (dateString) => {
-    if (!dateString) return '';
-    try {
-      const d = new Date(dateString);
-      const now = new Date();
-      const diffMs = now - d;
-      const diffMins = Math.floor(diffMs / 60000);
-      if (diffMins < 1) return 'Just now';
-      if (diffMins < 60) return `${diffMins}m ago`;
-      const diffHours = Math.floor(diffMins / 60);
-      if (diffHours < 24) return `${diffHours}h ago`;
-      return d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
-    } catch {
-      return '';
-    }
-  };
-
-  const getNotifIcon = (type) => {
-    switch (type) {
-      case 'PAYROLL':
-      case 'ADVANCE':
-        return <Banknote className="w-4 h-4 text-zinc-900" />;
-      case 'LEAVE':
-        return <CalendarOff className="w-4 h-4 text-zinc-900" />;
-      case 'ATTENDANCE':
-        return <Clock className="w-4 h-4 text-zinc-900" />;
-      default:
-        return <Info className="w-4 h-4 text-zinc-900" />;
     }
   };
 
@@ -299,7 +213,7 @@ export const Sidebar = ({
         isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
       }`}
     >
-      {/* 1. Header: Brand & Notification Quick Action */}
+      {/* 1. Sidebar header */}
       <div className={`h-16 px-4 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950 shrink-0 ${isCollapsed ? 'lg:justify-center lg:px-2' : 'sm:px-5'}`}>
         <div className="flex items-center gap-3 min-w-0">
           <div className="brand-mark flex items-center justify-center shrink-0">
@@ -317,130 +231,14 @@ export const Sidebar = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!isCollapsed && (
-            <div className="relative" ref={notifDropdownRef}>
-              <button
-                type="button"
-                onClick={() => setShowNotifications(!showNotifications)}
-                className={`p-2 rounded-lg transition-colors cursor-pointer relative ${
-                  showNotifications
-                    ? 'bg-zinc-800 text-white'
-                    : 'text-[#d4e2d6] hover:text-white hover:bg-white/10'
-                }`}
-                title="Notifications"
-                aria-label="Open Notifications"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[16px] h-[16px] px-1 bg-white text-zinc-950 text-[9px] font-black rounded-full flex items-center justify-center shadow-xs">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Notification Popover Dropdown */}
-              {showNotifications && (
-                <div className="absolute -right-12 sm:right-0 top-full mt-2 w-[calc(85vw-2rem)] max-w-[300px] sm:max-w-none sm:w-84 bg-white text-zinc-900 rounded-xl shadow-2xl border border-zinc-200 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-                  <div className="p-3 bg-zinc-50 border-b border-zinc-100 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wider">
-                        Notifications
-                      </h3>
-                      {unreadCount > 0 ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-zinc-900 text-white">
-                          {unreadCount} new
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-zinc-100 text-zinc-600">
-                          Caught up
-                        </span>
-                      )}
-                    </div>
-
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleMarkAllRead}
-                        className="text-[11px] font-semibold text-zinc-900 hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" />
-                        <span>Mark all read</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-[320px] overflow-y-auto divide-y divide-zinc-100">
-                    {notifications.length === 0 ? (
-                      <div className="p-6 text-center space-y-1.5">
-                        <div className="w-8 h-8 rounded-full bg-zinc-100 text-zinc-500 flex items-center justify-center mx-auto">
-                          <Bell className="w-4 h-4" />
-                        </div>
-                        <p className="text-xs font-bold text-zinc-800">You&apos;re all caught up!</p>
-                        <p className="text-[11px] text-zinc-400">No new notifications in your queue.</p>
-                      </div>
-                    ) : (
-                      notifications.slice(0, 15).map((n) => {
-                        const isUnread = !n.is_read;
-                        return (
-                          <div
-                            key={n.id}
-                            onClick={() => isUnread && handleMarkRead(n.id)}
-                            className={`p-3 flex items-start gap-2.5 transition-colors cursor-pointer ${
-                              isUnread ? 'bg-zinc-50 hover:bg-zinc-100/70' : 'hover:bg-zinc-50 bg-white'
-                            }`}
-                          >
-                            <div
-                              className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
-                                isUnread ? 'bg-zinc-200 text-zinc-900' : 'bg-zinc-100 text-zinc-400'
-                              }`}
-                            >
-                              {getNotifIcon(n.type)}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <p className={`text-xs truncate ${isUnread ? 'font-bold text-zinc-950' : 'font-medium text-zinc-700'}`}>
-                                  {n.title || 'System Notification'}
-                                </p>
-                                <span className="text-[10px] text-zinc-400 shrink-0 font-mono">
-                                  {formatNotifTime(n.created_at)}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-zinc-600 line-clamp-2 mt-0.5 leading-relaxed">
-                                {n.message || n.body}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  <div className="p-2 bg-zinc-50 border-t border-zinc-100 flex items-center justify-between text-[11px]">
-                    <span className="text-[10px] font-medium text-zinc-400">Arboris Group Hub</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowNotifications(false)}
-                      className="font-semibold text-zinc-700 hover:text-black px-2 py-0.5 rounded cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Mobile close button */}
-          <button
-            type="button"
-            onClick={onClose}
-            className="lg:hidden p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
-            aria-label="Close navigation"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="lg:hidden shrink-0 p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
+          aria-label="Close navigation"
+        >
+          <X className="w-5 h-5" />
+        </button>
       </div>
 
       {/* 2. Workspace / Company Switcher Card */}

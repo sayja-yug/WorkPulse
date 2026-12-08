@@ -57,7 +57,7 @@ export const Notifications = () => {
           </p>
         </div>
 
-        {notifications.length > 0 && (
+        {notifications.some((notification) => !notification.is_read) && (
           <button
             onClick={handleMarkAllRead}
             className="flex items-center gap-1.5 px-3 py-2 bg-zinc-100 hover:bg-zinc-200   text-zinc-900  border border-zinc-300  rounded-lg text-xs font-semibold transition-colors cursor-pointer"
@@ -76,32 +76,31 @@ export const Notifications = () => {
             <div className="w-12 h-12 rounded-full bg-zinc-100  text-zinc-900  flex items-center justify-center mx-auto">
               <Bell className="w-6 h-6" />
             </div>
-            <p className="text-sm font-semibold text-zinc-900 ">You&apos;re all caught up!</p>
-            <p className="text-xs text-zinc-500 ">No unread notifications in your queue right now.</p>
+            <p className="text-sm font-semibold text-zinc-900">No notifications yet</p>
           </div>
         ) : (
           <div className="divide-y divide-zinc-200 ">
             {notifications.map((n) => (
               <div
                 key={n.id}
-                className={`p-4 flex items-start justify-between gap-4 ${n.is_read ? 'bg-white ' : 'bg-zinc-50/80 '}`}
+                className={`flex flex-col items-start gap-2 p-4 sm:flex-row sm:justify-between sm:gap-4 ${n.is_read ? 'bg-white' : 'bg-brand-50'}`}
               >
-                <div className="flex items-start gap-3">
-                  <div className={`p-2 rounded-lg mt-0.5 ${n.is_read ? 'bg-zinc-100  text-zinc-400' : 'bg-zinc-200  text-zinc-900 '}`}>
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className={`mt-0.5 shrink-0 rounded-lg p-2 ${n.is_read ? 'bg-zinc-100 text-zinc-600' : 'bg-brand-100 text-zinc-950'}`}>
                     <Info className="w-4 h-4" />
                   </div>
-                  <div>
-                    <p className="text-sm font-semibold text-zinc-950 ">{n.title || 'System Notification'}</p>
-                    <p className="text-xs text-zinc-600  mt-0.5">{n.message || n.body}</p>
-                    <p className="text-[11px] text-zinc-400 mt-1">{formatDate(n.created_at)}</p>
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
+                    <p className="text-sm font-semibold text-zinc-950">{n.title || 'System Notification'}</p>
+                    <p className="mt-1 text-sm text-zinc-700">{n.message || n.body}</p>
+                    <p className="mt-1 text-xs text-zinc-600">{formatDate(n.created_at)}</p>
                   </div>
                 </div>
                 {!n.is_read && (
                   <button
                     onClick={() => handleMarkRead(n.id)}
-                    className="text-xs font-bold text-zinc-950  hover:underline flex-shrink-0 cursor-pointer"
+                    className="ml-11 min-h-11 shrink-0 rounded-lg px-2 text-xs font-semibold text-zinc-950 hover:bg-brand-100 sm:ml-0"
                   >
-                    Mark Read
+                    Mark as read
                   </button>
                 )}
               </div>

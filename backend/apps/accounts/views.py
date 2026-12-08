@@ -173,8 +173,38 @@ class ProfileView(views.APIView):
     """Get or update the current user's profile."""
 
     def get(self, request):
-        serializer = UserSerializer(request.user)
-        return Response({'success': True, 'data': serializer.data})
+        user = request.user
+        profile = UserSerializer(user).data
+        if request.query_params.get('include') != 'session':
+            return Response({'success': True, 'data': profile})
+
+        from apps.businesses.models import Business
+        companies = list(Business.objects.filter(
+            memberships__user=user, memberships__is_active=True, is_active=True,
+        ).order_by('memberships__joined_at', 'pk').only('name', 'slug', 'city', 'currency'))
+        requested_id = request.headers.get('X-Business-ID')
+        active = next((company for company in companies if str(company.pk) == requested_id),
+                      companies[0] if companies else None)
+        roles = []
+        grants = []
+        assigned_branch = None
+        if active:
+            roles = PermissionService.get_user_roles(user, active)
+            grants = sorted(PermissionService.get_user_permissions(user, active))
+            assigned_branch = PermissionService.get_assigned_branch(user, active)
+
+        return Response({'success': True, 'data': {
+            'user': profile,
+            'businesses': [
+                {'id': company.pk, 'name': company.name, 'slug': company.slug,
+                 'city': company.city, 'currency': company.currency}
+                for company in companies
+            ],
+            'active_business_id': active.pk if active else None,
+            'roles': roles,
+            'permissions': grants,
+            'assigned_branch': assigned_branch,
+        }})
 
 
 class VerifyAccountView(views.APIView):
@@ -468,17 +498,6 @@ class UserPermissionsView(views.APIView):
         is_branch_scoped = PermissionService.is_branch_scoped(request.user, business)
         accessible_branch_ids = [str(bid) for bid in PermissionService.get_accessible_branch_ids(request.user, business)]
 
-        assigned_branch = None
-        from apps.accounts.models import UserRole
-        ur = UserRole.objects.filter(user=request.user, business=business, branch__isnull=False).select_related('branch').first()
-        if ur and ur.branch:
-            assigned_branch = {'id': str(ur.branch.id), 'name': ur.branch.name, 'city': ur.branch.city}
-        else:
-            from apps.employees.models import Employee
-            emp = Employee.objects.filter(user=request.user, business=business, branch__isnull=False).select_related('branch').first()
-            if emp and emp.branch:
-                assigned_branch = {'id': str(emp.branch.id), 'name': emp.branch.name, 'city': emp.branch.city}
-
         return Response({
             'success': True,
             'data': {
@@ -487,7 +506,7 @@ class UserPermissionsView(views.APIView):
                 'scope': scope,
                 'is_branch_scoped': is_branch_scoped,
                 'accessible_branch_ids': accessible_branch_ids,
-                'assigned_branch': assigned_branch,
+                'assigned_branch': PermissionService.get_assigned_branch(request.user, business),
             },
         })
 

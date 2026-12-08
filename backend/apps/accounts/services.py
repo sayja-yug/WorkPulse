@@ -83,6 +83,23 @@ class PermissionService:
             ).values_list('role__code', flat=True)
         )
 
+    @staticmethod
+    def get_assigned_branch(user, business):
+        from apps.accounts.models import UserRole
+        from apps.employees.models import Employee
+
+        assignment = UserRole.objects.filter(
+            user=user, business=business, branch__isnull=False,
+        ).select_related('branch').first()
+        if assignment is None:
+            assignment = Employee.objects.filter(
+                user=user, business=business, branch__isnull=False,
+            ).select_related('branch').first()
+        if assignment is None:
+            return None
+        branch = assignment.branch
+        return {'id': str(branch.id), 'name': branch.name, 'city': branch.city}
+
     @classmethod
     def has_role(cls, user, business, role_code):
         """Check if user has a specific role in a business."""

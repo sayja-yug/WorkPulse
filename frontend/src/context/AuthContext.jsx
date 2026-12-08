@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../api/client';
 
 const AuthContext = createContext(undefined);
+const SESSION_TIMEOUT = 15000;
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -11,46 +12,62 @@ export const AuthProvider = ({ children }) => {
   const [permissions, setPermissions] = useState([]);
   const [assignedBranch, setAssignedBranch] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [needsBusinessSelection, setNeedsBusinessSelection] = useState(false);
 
   const fetchSession = async () => {
+    setSessionUnavailable(false);
     const token = localStorage.getItem('access_token');
     if (!token) {
       setIsLoading(false);
       return;
     }
 
+    setIsLoading(true);
+    const options = { timeout: SESSION_TIMEOUT };
     try {
-      const userRes = await api.get('/auth/me/');
-      const userData = userRes.data.data;
-      setUser(userData);
+      const res = await api.get('/auth/me/', { ...options, params: { include: 'session' } });
+      const data = res.data?.data;
+      if (!data) throw new Error('Invalid session response');
+      const userData = data.user || data;
+      let bizList = data.businesses;
+      let activeBiz = bizList?.find((item) => item.id === data.active_business_id);
+      let grants = data;
 
-      const bizRes = await api.get('/auth/me/businesses/');
-      const bizList = bizRes.data.data || [];
-      setBusinesses(bizList);
+      // Older API deployments return the profile for this request.
+      if (!bizList) {
+        const bizRes = await api.get('/auth/me/businesses/', options);
+        bizList = bizRes.data.data || [];
+        const savedBizId = localStorage.getItem('active_business_id');
+        activeBiz = bizList.find((item) => item.id === savedBizId) || bizList[0];
+        if (activeBiz) {
+          localStorage.setItem('active_business_id', activeBiz.id);
+          const permRes = await api.get('/auth/me/permissions/', options);
+          grants = permRes.data.data;
+        }
+      }
 
-      const savedBizId = localStorage.getItem('active_business_id');
       const confirmed = sessionStorage.getItem('business_confirmed') === 'true';
-
-      if (bizList.length > 1 && !confirmed && !userData?.is_superuser) {
-        setNeedsBusinessSelection(true);
-      } else {
-        setNeedsBusinessSelection(false);
-      }
-
-      const activeBiz = bizList.find((b) => b.id === savedBizId) || bizList[0];
-
       if (activeBiz) {
-        setBusiness(activeBiz);
         localStorage.setItem('active_business_id', activeBiz.id);
-
-        const permRes = await api.get('/auth/me/permissions/');
-        setRoles(permRes.data.data.roles || []);
-        setPermissions(permRes.data.data.permissions || []);
-        setAssignedBranch(permRes.data.data.assigned_branch || userData?.assigned_branch || null);
+      } else {
+        localStorage.removeItem('active_business_id');
       }
+
+      setUser(userData);
+      setBusinesses(bizList);
+      setBusiness(activeBiz || null);
+      setNeedsBusinessSelection(bizList.length > 1 && !confirmed && !userData.is_superuser);
+      setRoles(activeBiz ? grants.roles || [] : []);
+      setPermissions(activeBiz ? grants.permissions || [] : []);
+      setAssignedBranch(activeBiz ? grants.assigned_branch || null : null);
     } catch (err) {
       console.error('Session load failed', err);
+      if (err.response?.status === 401) {
+        logout();
+      } else {
+        setSessionUnavailable(true);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -78,7 +95,7 @@ export const AuthProvider = ({ children }) => {
       }
     }
 
-    const res = await api.post('/auth/login/', payloadData);
+    const res = await api.post('/auth/login/', payloadData, { timeout: SESSION_TIMEOUT });
     const payload = res.data?.data || res.data;
     const access = payload?.access;
     const refresh = payload?.refresh;
@@ -114,6 +131,7 @@ export const AuthProvider = ({ children }) => {
     setPermissions([]);
     setAssignedBranch(null);
     setNeedsBusinessSelection(false);
+    setSessionUnavailable(false);
   };
 
   const selectBusiness = async (businessId) => {
@@ -176,6 +194,8 @@ export const AuthProvider = ({ children }) => {
         activeRole,
         isAuthenticated: !!user,
         isLoading,
+        sessionUnavailable,
+        retrySession: fetchSession,
         needsBusinessSelection,
         login,
         register,

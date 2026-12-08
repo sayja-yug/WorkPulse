@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/client';
-import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import {
   Terminal,
@@ -25,15 +24,13 @@ export const TestingPanel = () => {
   const checkHealth = async () => {
     try {
       setHealthLoading(true);
-      let res;
-      try {
-        res = await api.get('/health/');
-      } catch {
-        res = await axios.get('/api/health/');
-      }
+      const res = await api.get('/health/', {
+        timeout: 8000,
+        validateStatus: (status) => status === 200 || status === 503,
+      });
       setHealth(res.data);
     } catch (err) {
-      setHealth({ status: 'unhealthy', database: 'disconnected', error: err.message });
+      setHealth(null);
     } finally {
       setHealthLoading(false);
     }
@@ -76,9 +73,10 @@ export const TestingPanel = () => {
           </div>
           <div className="flex items-center gap-2 mt-2">
             <CheckCircle2 className="w-4 h-4 text-zinc-900 " />
-            <span className="text-sm font-bold text-zinc-950 ">Online &amp; Responding</span>
+            <span className="text-sm font-bold text-zinc-950 ">
+              {healthLoading ? 'Checking…' : health ? 'Responding' : 'Unavailable'}
+            </span>
           </div>
-          <p className="text-[11px] text-zinc-400 mt-1">Django 5.1 REST API • Port 8000</p>
         </div>
 
         <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs">
@@ -97,13 +95,15 @@ export const TestingPanel = () => {
             ) : (
               <>
                 <XCircle className="w-4 h-4 text-zinc-500" />
-                <span className="text-sm font-bold text-zinc-700 ">Connecting...</span>
+                <span className="text-sm font-bold text-zinc-700 ">
+                  {healthLoading ? 'Checking…' : health ? 'Disconnected' : 'Unknown'}
+                </span>
               </>
             )}
           </div>
-          <p className="text-[11px] text-zinc-400 mt-1 font-mono">
-            {health?.database_name || 'workpulse'} @ {health?.database_host || '127.0.0.1:5432'}
-          </p>
+          {!healthLoading && typeof health?.database_check_ms === 'number' && (
+            <p className="text-[11px] text-zinc-400 mt-1 font-mono">{health.database_check_ms} ms probe</p>
+          )}
         </div>
 
         <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs">

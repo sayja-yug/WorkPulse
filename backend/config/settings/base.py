@@ -102,7 +102,7 @@ DATABASES = {
         'HOST': config('DB_HOST', default='localhost'),
         'PORT': config('DB_PORT', default='5432'),
         'OPTIONS': {
-            'connect_timeout': 10,
+            'connect_timeout': config('DB_CONNECT_TIMEOUT', default=5, cast=int),
         },
     }
 }
@@ -112,10 +112,13 @@ DATABASE_URL = config('DATABASE_URL', default=None)
 if DATABASE_URL:
     from urllib.parse import urlparse, unquote, parse_qs
     parsed = urlparse(DATABASE_URL)
-    db_options = {'connect_timeout': 15}
+    db_options = {'connect_timeout': config('DB_CONNECT_TIMEOUT', default=4, cast=int)}
+    sslmode = parse_qs(parsed.query).get('sslmode', [None])[-1]
     # Enable SSL for cloud PostgreSQL (Render, Neon, Supabase, AWS, etc.)
     hostname = (parsed.hostname or '').lower()
-    if 'render.com' in hostname or 'neon.tech' in hostname or 'supabase.co' in hostname or 'sslmode=require' in parsed.query:
+    if sslmode:
+        db_options['sslmode'] = sslmode
+    elif hostname.endswith(('.render.com', '.neon.tech', '.supabase.co')):
         db_options['sslmode'] = 'require'
 
     DATABASES['default'] = {
@@ -126,6 +129,7 @@ if DATABASE_URL:
         'HOST': parsed.hostname or 'localhost',
         'PORT': str(parsed.port or 5432),
         'CONN_MAX_AGE': config('CONN_MAX_AGE', default=60, cast=int),
+        'CONN_HEALTH_CHECKS': True,
         'OPTIONS': db_options,
     }
 
@@ -149,7 +153,10 @@ USE_TZ = True
 # Static files
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 # Media files
 MEDIA_URL = '/media/'

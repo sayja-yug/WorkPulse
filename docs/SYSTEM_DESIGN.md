@@ -1544,6 +1544,24 @@ flowchart TD
 
 ## 9. Scalability Considerations
 
+### Render production topology
+
+The browser loads the React bundle from Vercel and calls the Render Django API over HTTPS. Keep the API and its primary PostgreSQL database in the same Render workspace, environment, and region. Use the database's internal URL for the API and the TLS-enabled external URL for approved administrative access. Verify the database identity and Django migration state before changing either URL.
+
+| Component | Production design |
+| --- | --- |
+| Frontend | Serve versioned static assets through the CDN. Use one authenticated session request for the profile, company selector, and selected company's access grants. Lazy-load and paginate report results. |
+| Django API | Run stateless Gunicorn instances behind Render's load balancer. Start with one always-on instance and four threads, then scale after load testing. Use the same signing key and release version on every instance. |
+| PostgreSQL | Keep transactional writes and read-after-write requests on the primary. Enable backups and rehearse restores. Add indexes from measured slow query plans and introduce connection pooling when the connection budget requires it. |
+| Object storage | Put avatars, attendance photos, documents, and generated reports in private S3-compatible storage. Configure storage and verify existing uploads before using multiple API instances. |
+| Workers and Redis | Move large exports and long payroll jobs to Celery after the synchronous workflows are made retry-safe. Store job state in PostgreSQL, include the tenant ID, and make each job idempotent. Use shared Redis for caches and rate limits when running several API instances. |
+
+**Capacity.** Allocate database connections explicitly. Four threads across two API processes on three instances can hold up to 24 API connections, and rolling deployments can temporarily double that footprint. Reserve capacity for workers, migrations, and operations. Measure PostgreSQL connections, memory, CPU, and slow queries alongside warm API p50 and p95. Start with a warm session p95 target of 500 ms at the agreed load, then revise it using measurements from the actual user region and tenant sizes.
+
+**Release and recovery.** Use `/api/v1/health/` for database readiness and capture application logs through Render. Paid Render services can run migrations and system initialization once in pre-deploy. Keep schema changes backward-compatible across the rollout. Validate tenant scoping, login, attendance, and payroll in staging before scaling. Set explicit recovery targets with the business and verify them using a restore drill.
+
+**Current free deployment.** Render's free web service sleeps after idle periods and supports one instance. The free database expires after 30 days. A replacement within the same workspace requires a cutover window. Rehearse a restore and verify the backup first, pause writers, take the final backup, provision a same-region replacement, restore and verify the data, and only then point the API at it. [Render free limits](https://render.com/docs/free) · [Private network](https://render.com/docs/private-network) · [Database recovery](https://render.com/docs/postgresql-backups)
+
 ### 9.1 Database Performance
 
 **Indexing Strategy:**

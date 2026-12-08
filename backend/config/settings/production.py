@@ -34,7 +34,7 @@ if USE_S3:
     AWS_S3_FILE_OVERWRITE = False
     AWS_QUERYSTRING_AUTH = True
     AWS_QUERYSTRING_EXPIRE = 3600
-    DEFAULT_FILE_STORAGE = 'storages.backends.s3boto3.S3Boto3Storage'
+    STORAGES['default'] = {'BACKEND': 'storages.backends.s3.S3Storage'}  # noqa: F405
 
 # Sentry
 SENTRY_DSN = config('SENTRY_DSN', default='')  # noqa: F405
@@ -47,13 +47,8 @@ if SENTRY_DSN:
         environment='production',
     )
 
-# Logging
-LOGGING['handlers']['file'] = {  # noqa: F405
-    'class': 'logging.handlers.RotatingFileHandler',
-    'filename': BASE_DIR / 'logs' / 'workpulse.log',  # noqa: F405
-    'maxBytes': 10 * 1024 * 1024,  # 10MB
-    'backupCount': 5,
-    'formatter': 'verbose',
-}
-LOGGING['root']['handlers'] = ['console', 'file']  # noqa: F405
-
+# Render captures process output across instances.
+LOGGING['handlers'].pop('file')  # noqa: F405
+LOGGING['root']['handlers'] = ['console']  # noqa: F405
+for logger_config in LOGGING['loggers'].values():  # noqa: F405
+    logger_config['handlers'] = ['console']

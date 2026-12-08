@@ -11,8 +11,8 @@ class UserSerializer(serializers.ModelSerializer):
     """Serializer for user details."""
     full_name = serializers.ReadOnlyField()
     role = serializers.SerializerMethodField()
-    branch_id = serializers.SerializerMethodField()
-    branch_name = serializers.SerializerMethodField()
+    branch_id = serializers.CharField(read_only=True, allow_null=True)
+    branch_name = serializers.CharField(read_only=True, allow_null=True)
     assigned_branch = serializers.SerializerMethodField()
 
     def get_role(self, obj):
@@ -29,26 +29,17 @@ class UserSerializer(serializers.ModelSerializer):
         return 'EMPLOYEE'
 
     def get_assigned_branch(self, obj):
-        business = obj.active_business
-        if not business:
+        from .services import PermissionService
+        if not obj.active_business_id:
             return None
-        from apps.accounts.models import UserRole
-        ur = UserRole.objects.filter(user=obj, business=business, branch__isnull=False).select_related('branch').first()
-        if ur and ur.branch:
-            return {'id': str(ur.branch.id), 'name': ur.branch.name, 'city': ur.branch.city}
-        from apps.employees.models import Employee
-        emp = Employee.objects.filter(user=obj, business=business, branch__isnull=False).select_related('branch').first()
-        if emp and emp.branch:
-            return {'id': str(emp.branch.id), 'name': emp.branch.name, 'city': emp.branch.city}
-        return None
+        return PermissionService.get_assigned_branch(obj, obj.active_business)
 
-    def get_branch_id(self, obj):
-        b = self.get_assigned_branch(obj)
-        return b['id'] if b else None
-
-    def get_branch_name(self, obj):
-        b = self.get_assigned_branch(obj)
-        return b['name'] if b else None
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        branch = data['assigned_branch']
+        data['branch_id'] = branch['id'] if branch else None
+        data['branch_name'] = branch['name'] if branch else None
+        return data
 
     class Meta:
         model = User

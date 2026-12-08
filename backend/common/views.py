@@ -1,10 +1,15 @@
 """Health check view."""
+import logging
+from time import perf_counter
+
 from django.conf import settings
-from django.db import connection
+from django.db import DatabaseError, connection
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 
 class HealthCheckView(APIView):
@@ -13,6 +18,7 @@ class HealthCheckView(APIView):
     authentication_classes = []
 
     def get(self, request):
+        started = perf_counter()
         db_status = self._check_database()
         db_conf = settings.DATABASES.get('default', {})
         engine = db_conf.get('ENGINE', '')
@@ -22,8 +28,7 @@ class HealthCheckView(APIView):
             'status': 'healthy' if db_status == 'connected' else 'degraded',
             'database': db_status,
             'database_engine': engine_name,
-            'database_name': db_conf.get('NAME', 'workpulse'),
-            'database_host': db_conf.get('HOST', 'localhost'),
+            'database_check_ms': round((perf_counter() - started) * 1000, 1),
             'version': '1.0.0',
         }
 
@@ -35,8 +40,11 @@ class HealthCheckView(APIView):
     @staticmethod
     def _check_database():
         try:
-            connection.ensure_connection()
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
             return 'connected'
-        except Exception:
+        except DatabaseError:
+            logger.warning('Database readiness check failed', exc_info=True)
             return 'disconnected'
 

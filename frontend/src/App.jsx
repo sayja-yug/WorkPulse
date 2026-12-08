@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -6,37 +6,49 @@ import { NotificationProvider } from './context/NotificationContext';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 import { PlatformLayout } from './components/layout/PlatformLayout';
 import { Login } from './pages/Login';
-import { BusinessSelection } from './pages/BusinessSelection';
-import { Dashboard } from './pages/Dashboard';
-import { PlatformDashboard } from './pages/PlatformDashboard';
-import { Employees } from './pages/Employees';
-import { EmployeeProfile } from './pages/EmployeeProfile';
-import { Attendance } from './pages/Attendance';
-import { Shifts } from './pages/Shifts';
-import { Leaves } from './pages/Leaves';
-import { Payroll } from './pages/Payroll';
-import { Advances } from './pages/Advances';
-import { Expenses } from './pages/Expenses';
-import { Cashbook } from './pages/Cashbook';
-import { Organization } from './pages/Organization';
-import { FieldManagement } from './pages/FieldManagement';
-import { Notifications } from './pages/Notifications';
-import { RolesPermissions } from './pages/RolesPermissions';
-import { Subscription } from './pages/Subscription';
-import { Reports } from './pages/Reports';
-import { Settings } from './pages/Settings';
-import { TestingPanel } from './pages/TestingPanel';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { canOpenPage } from './utils/access';
 import { Loader } from './components/ui/Loader';
 
+const BusinessSelection = lazy(() => import('./pages/BusinessSelection').then((page) => ({ default: page.BusinessSelection })));
+const Dashboard = lazy(() => import('./pages/Dashboard').then((page) => ({ default: page.Dashboard })));
+const PlatformDashboard = lazy(() => import('./pages/PlatformDashboard').then((page) => ({ default: page.PlatformDashboard })));
+const Employees = lazy(() => import('./pages/Employees').then((page) => ({ default: page.Employees })));
+const EmployeeProfile = lazy(() => import('./pages/EmployeeProfile').then((page) => ({ default: page.EmployeeProfile })));
+const Attendance = lazy(() => import('./pages/Attendance').then((page) => ({ default: page.Attendance })));
+const Shifts = lazy(() => import('./pages/Shifts').then((page) => ({ default: page.Shifts })));
+const Leaves = lazy(() => import('./pages/Leaves').then((page) => ({ default: page.Leaves })));
+const Payroll = lazy(() => import('./pages/Payroll').then((page) => ({ default: page.Payroll })));
+const Advances = lazy(() => import('./pages/Advances').then((page) => ({ default: page.Advances })));
+const Expenses = lazy(() => import('./pages/Expenses').then((page) => ({ default: page.Expenses })));
+const Cashbook = lazy(() => import('./pages/Cashbook').then((page) => ({ default: page.Cashbook })));
+const Organization = lazy(() => import('./pages/Organization').then((page) => ({ default: page.Organization })));
+const FieldManagement = lazy(() => import('./pages/FieldManagement').then((page) => ({ default: page.FieldManagement })));
+const Notifications = lazy(() => import('./pages/Notifications').then((page) => ({ default: page.Notifications })));
+const RolesPermissions = lazy(() => import('./pages/RolesPermissions').then((page) => ({ default: page.RolesPermissions })));
+const Subscription = lazy(() => import('./pages/Subscription').then((page) => ({ default: page.Subscription })));
+const Reports = lazy(() => import('./pages/Reports').then((page) => ({ default: page.Reports })));
+const Settings = lazy(() => import('./pages/Settings').then((page) => ({ default: page.Settings })));
+const TestingPanel = lazy(() => import('./pages/TestingPanel').then((page) => ({ default: page.TestingPanel })));
+
 const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, sessionUnavailable, retrySession } = useAuth();
 
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
         <Loader message="Loading Arboris Group Session..." size="lg" />
+      </div>
+    );
+  }
+
+  if (sessionUnavailable) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-900 p-6 text-center text-white">
+        <p role="alert">Could not load your session. Please try again.</p>
+        <button type="button" onClick={retrySession} className="rounded-md bg-white px-4 py-2 text-slate-900">
+          Try again
+        </button>
       </div>
     );
   }
@@ -113,6 +125,7 @@ export const App = () => {
       <ThemeProvider>
         <NotificationProvider>
           <AuthProvider>
+          <Suspense fallback={<Loader message="Loading page…" />}>
           <Routes>
           <Route path="/login" element={<Login />} />
           <Route
@@ -248,6 +261,7 @@ export const App = () => {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+          </Suspense>
       </AuthProvider>
     </NotificationProvider>
   </ThemeProvider>

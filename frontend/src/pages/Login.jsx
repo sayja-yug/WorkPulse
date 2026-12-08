@@ -168,26 +168,28 @@ export const Login = () => {
 
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [companyLoad, setCompanyLoad] = useState('loading');
+  const [companyAttempt, setCompanyAttempt] = useState(0);
 
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  // Load registered companies for the login dropdown
   useEffect(() => {
-    const fetchCompanies = async () => {
-      try {
-        const res = await api.get('/businesses/public-list/');
-        const list = res.data?.data || [];
+    const controller = new AbortController();
+    setCompanyLoad('loading');
+    api.get('/businesses/public-list/', { timeout: 65000, signal: controller.signal })
+      .then((res) => {
+        const list = res.data?.data;
+        if (!Array.isArray(list)) throw new Error('Invalid company list response');
         setCompanies(list);
-        if (list.length > 0) {
-          setSelectedCompanyId(list[0].id);
-        }
-      } catch (err) {
-        console.error('Failed to load companies for login selector', err);
-      }
-    };
-    fetchCompanies();
-  }, []);
+        setSelectedCompanyId((selected) => selected || list[0]?.id || '');
+        setCompanyLoad('ready');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCompanyLoad('failed');
+      });
+    return () => controller.abort();
+  }, [companyAttempt]);
 
 
 
@@ -452,6 +454,15 @@ export const Login = () => {
                       </optgroup>
                     </select>
                   </div>
+                  {companyLoad === 'loading' && <p role="status" className="mt-1 text-xs text-zinc-600">Loading companies…</p>}
+                  {companyLoad === 'failed' && (
+                    <p role="alert" className="mt-1 text-xs text-zinc-700">
+                      Could not load companies.{' '}
+                      <button type="button" className="font-semibold underline" onClick={() => setCompanyAttempt((attempt) => attempt + 1)}>
+                        Try again
+                      </button>
+                    </p>
+                  )}
                   {autoDetectedCompany && (
                     <p className="text-[11px] text-zinc-700 font-medium mt-1 flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" />

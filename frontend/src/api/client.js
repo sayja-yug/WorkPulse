@@ -48,12 +48,15 @@ api.interceptors.response.use(
       const refresh = localStorage.getItem('refresh_token');
       if (refresh) {
         try {
-          const res = await axios.post(`${getBaseUrl()}/auth/token/refresh/`, { refresh });
+          const res = await axios.post(`${getBaseUrl()}/auth/token/refresh/`, { refresh }, { timeout: 15000 });
           const newAccess = res.data.access;
           localStorage.setItem('access_token', newAccess);
           originalRequest.headers.Authorization = `Bearer ${newAccess}`;
           return api(originalRequest);
-        } catch {
+        } catch (refreshError) {
+          if (!refreshError.response || refreshError.response.status >= 500) {
+            return Promise.reject(refreshError);
+          }
           localStorage.removeItem('access_token');
           localStorage.removeItem('refresh_token');
           window.location.href = '/login';

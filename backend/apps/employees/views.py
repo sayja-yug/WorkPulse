@@ -200,6 +200,43 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         history = employee.history.all()
         return Response({'success': True, 'data': EmploymentHistorySerializer(history, many=True).data})
 
+    @action(detail=False, methods=['get'], url_path='metadata')
+    def metadata(self, request):
+        """Consolidated workspace reference data for Employee screens (1 HTTP call instead of 4)."""
+        from apps.branches.models import Department, Designation
+        from apps.shifts.models import Shift
+
+        business = request.business
+        _, branches_qs = workforce_scope(request, business)
+        shifts = Shift.objects.none()
+        if PermissionService.has_any_permission(request.user, business, ['shift.view', 'shift.assign']):
+            shifts = Shift.objects.filter(business=business).order_by('name', 'pk')
+
+        data = {
+            'branches': [
+                {'id': str(b.id), 'name': b.name, 'code': b.code, 'city': b.city, 'is_active': b.is_active}
+                for b in branches_qs
+            ],
+            'departments': [
+                {'id': str(d.id), 'name': d.name, 'code': d.code, 'is_active': d.is_active}
+                for d in Department.objects.filter(business=business).order_by('name', 'pk')
+            ],
+            'designations': [
+                {'id': str(g.id), 'name': g.name, 'level': g.level, 'is_active': g.is_active}
+                for g in Designation.objects.filter(business=business).order_by('level', 'name', 'pk')
+            ],
+            'shifts': [
+                {
+                    'id': str(s.id), 'name': s.name, 'code': s.code,
+                    'start_time': s.start_time.strftime('%H:%M:%S') if s.start_time else None,
+                    'end_time': s.end_time.strftime('%H:%M:%S') if s.end_time else None,
+                    'is_active': s.is_active,
+                }
+                for s in shifts
+            ],
+        }
+        return Response({'success': True, 'data': data})
+
     @action(detail=False, methods=['get'], url_path='export-excel')
     def export_excel(self, request):
         """Export employees to a styled Excel (.xlsx) file respecting active filters."""

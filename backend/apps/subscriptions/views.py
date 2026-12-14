@@ -10,10 +10,19 @@ from .serializers import SubscriptionPlanSerializer, SubscriptionSerializer, Inv
 class SubscriptionPlanViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = SubscriptionPlanSerializer
     permission_classes = [permissions.AllowAny]
-    queryset = SubscriptionPlan.objects.filter(is_active=True)
+    queryset = SubscriptionPlan.objects.filter(is_active=True).order_by('monthly_price', 'pk')
+
+    def get_serializer(self, *args, **kwargs):
+        # Tenant lists are available only through the authorized billing overview.
+        serializer = super().get_serializer(*args, **kwargs)
+        plan = getattr(serializer, 'child', serializer)
+        for key in ('companies', 'companies_count', 'active_companies_count'):
+            plan.fields.pop(key, None)
+        return serializer
 
 
 class CurrentSubscriptionView(views.APIView):
+    read_only = False
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     permission_map = {'read': ['subscription.view'], 'write': ['subscription.view']}
 
@@ -33,6 +42,8 @@ class CurrentSubscriptionView(views.APIView):
             return Response({'success': False, 'error': {'message': 'No business context selected.'}}, status=status.HTTP_400_BAD_REQUEST)
 
         sub = Subscription.objects.filter(business=business).first()
+        if not sub and self.read_only:
+            return Response({'data': {'status': 'No subscription'}})
         if not sub:
             plan = SubscriptionPlan.objects.filter(code='PRO').first() or SubscriptionPlan.objects.first()
             if plan:
@@ -52,6 +63,7 @@ class CurrentSubscriptionView(views.APIView):
 
 
 class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
+    read_only = False
     serializer_class = InvoiceSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     permission_map = {'read': ['subscription.view'], 'write': ['subscription.view']}
@@ -72,6 +84,8 @@ class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
             return Invoice.objects.none()
 
         qs = Invoice.objects.filter(business=business)
+        if self.read_only:
+            return qs
         if not qs.exists():
             sub = Subscription.objects.filter(business=business).first()
             if sub:
@@ -113,6 +127,14 @@ class PlatformSubscriptionOverview(views.APIView):
         active_companies = Business.objects.filter(is_active=True).count()
         suspended_companies = total_companies - active_companies
         total_employees = Employee.objects.count()
+
+        if not user.is_superuser and not user.user_roles.filter(
+            role__is_active=True, role__is_system=True, role__code__in=['SUPER_ADMIN', 'BILLING_ADMIN']
+        ).exists():
+            return Response({'success': True, 'data': {'metrics': {
+                'total_companies': total_companies, 'active_companies': active_companies,
+                'suspended_companies': suspended_companies, 'total_employees': total_employees,
+            }}})
 
         plans = SubscriptionPlan.objects.filter(is_active=True).order_by('display_order')
         plan_breakdown = []

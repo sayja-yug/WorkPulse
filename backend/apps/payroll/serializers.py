@@ -52,8 +52,13 @@ class PayrollItemSerializer(serializers.ModelSerializer):
 
 class PayrollRunSerializer(serializers.ModelSerializer):
     items = PayrollItemSerializer(many=True, read_only=True)
-    items_count = serializers.IntegerField(source='items.count', read_only=True)
+    items_count = serializers.SerializerMethodField()
     is_disbursed = serializers.SerializerMethodField()
+
+    def get_items_count(self, obj):
+        if hasattr(obj, 'items_total'):
+            return obj.items_total
+        return len(obj.items.all())
 
     def get_is_disbursed(self, obj):
         return obj.status == PayrollRun.Status.LOCKED and obj.pay_date is not None

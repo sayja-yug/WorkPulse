@@ -26,6 +26,8 @@ class PersonalOverviewView(APIView):
         if employee:
             grants = PermissionService.get_user_permissions(request.user, business)
             data['branch'] = employee.branch.name if employee.branch else ''
+            if employee.branch and employee.branch.latitude is not None and employee.branch.longitude is not None:
+                data['geofence_radius'] = employee.branch.geofence_radius or 200
             data['can_punch'] = 'attendance.mark_own' in grants and not employee.deactivated_on
             if grants & {'attendance.view', 'attendance.mark_own'}:
                 records = AttendanceRecord.objects.filter(employee=employee, business=business, date__lte=today)
@@ -46,6 +48,8 @@ class PersonalOverviewView(APIView):
 
                 data['attendance'] = {
                     'current': punch_row(current) if current else None,
+                    'version': current.updated_at.isoformat() if current else 'empty',
+                    'locked': bool(current and current.is_locked),
                     'recent': [punch_row(record) for record in recent],
                 }
             if 'shift.view' in grants:

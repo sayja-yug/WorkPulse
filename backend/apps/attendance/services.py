@@ -48,7 +48,7 @@ class AttendanceService:
         # Check geofence
         is_valid = True
         notes = ''
-        if employee.branch and latitude and longitude:
+        if employee.branch and latitude is not None and longitude is not None:
             is_valid, notes = cls.validate_geofence(latitude, longitude, employee.branch)
 
         # Retrieve or create today's record
@@ -59,7 +59,7 @@ class AttendanceService:
                 'business': business,
                 'status': AttendanceRecord.Status.PRESENT,
                 'check_in': ts,
-                'source': AttendanceRecord.Source.GPS if (latitude and longitude) else AttendanceRecord.Source.SELF
+                'source': AttendanceRecord.Source.GPS if latitude is not None and longitude is not None else AttendanceRecord.Source.SELF
             }
         )
         if not created:
@@ -127,7 +127,7 @@ class AttendanceService:
         # Create punch
         is_valid = True
         notes = ''
-        if employee.branch and latitude and longitude:
+        if employee.branch and latitude is not None and longitude is not None:
             is_valid, notes = cls.validate_geofence(latitude, longitude, employee.branch)
 
         AttendancePunch.objects.create(

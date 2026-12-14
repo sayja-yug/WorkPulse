@@ -17,8 +17,14 @@ from .services import LeaveService
 class LeaveTypeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = LeaveTypeSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['leave.view'], 'write': ['business.update'], 'reject': ['leave.reject']}
-    queryset = LeaveType.objects.all()
+    permission_map = {'list': [], 'read': ['leave.view'], 'write': ['business.update'], 'reject': ['leave.reject']}
+    @property
+    def any_permissions(self):
+        if self.action == 'list':
+            return ('leave.view', 'leave.apply')
+        return ()
+
+    queryset = LeaveType.objects.order_by('name', 'pk')
     filterset_fields = ['is_active', 'is_paid']
 
 
@@ -102,6 +108,8 @@ class LeaveRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         leave_type = None
         if isinstance(leave_type_input, str) and '-' in leave_type_input:
             leave_type = LeaveType.objects.filter(business=business, id=leave_type_input).first()
+            if not leave_type or not leave_type.is_active:
+                return Response({'error': {'message': 'Choose an active leave type for this company.'}}, status=400)
         if not leave_type:
             leave_type = LeaveType.objects.filter(business=business, code__iexact=str(leave_type_input)).first()
         if not leave_type:
@@ -137,6 +145,8 @@ class LeaveRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         reason = request.data.get('reason', '')
         emergency_contact = request.data.get('emergency_contact', '')
         is_half_day = bool(request.data.get('is_half_day', False))
+        if end_date < start_date or (is_half_day and start_date != end_date):
+            return Response({'error': {'message': 'Check the leave dates. Half days must use one date.'}}, status=400)
         if is_half_day:
             days = 0.5
 
@@ -177,7 +187,7 @@ class LeaveRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     def approve(self, request, pk=None):
         req = self.get_object()
         comments = request.data.get('comments', '')
-        LeaveService.approve_leave(req, approver=request.user, comments=comments)
+        req = LeaveService.approve_leave(req, approver=request.user, comments=comments)
 
         notify_employee(
             employee=req.employee,
@@ -193,7 +203,7 @@ class LeaveRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     def reject(self, request, pk=None):
         req = self.get_object()
         comments = request.data.get('comments', request.data.get('rejection_reason', ''))
-        LeaveService.reject_leave(req, approver=request.user, comments=comments)
+        req = LeaveService.reject_leave(req, approver=request.user, comments=comments)
 
         notify_employee(
             employee=req.employee,

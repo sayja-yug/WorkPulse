@@ -1,3 +1,6 @@
+from django.core.cache import cache
+from django.db import transaction
+from django.db.models import Count, Prefetch, Q
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -26,11 +29,36 @@ class BusinessViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        owner_prefetch = Prefetch(
+            'memberships',
+            queryset=BusinessMembership.objects.filter(is_owner=True).select_related('user'),
+            to_attr='owner_memberships',
+        )
+        base_qs = Business.objects.select_related('subscription__plan').annotate(
+            total_emp_count=Count('employees', distinct=True),
+            active_emp_count=Count('employees', filter=Q(employees__status='ACTIVE'), distinct=True),
+        ).prefetch_related(owner_prefetch).order_by('-created_at', 'pk')
+
         if user.is_superuser or user.user_roles.filter(role__is_system=True, role__is_active=True,
             role__code__in=['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN']
         ).exists():
-            return Business.objects.all().select_related('subscription__plan').prefetch_related('employees', 'memberships__user').order_by('-created_at')
-        return Business.objects.filter(memberships__user=user, memberships__is_active=True).distinct().select_related('subscription__plan').order_by('-created_at')
+            return base_qs
+        return base_qs.filter(memberships__user=user, memberships__is_active=True).distinct()
+
+    def get_serializer(self, *args, **kwargs):
+        result = super().get_serializer(*args, **kwargs)
+        user = self.request.user
+        if self.action in ('list', 'retrieve') and not user.is_superuser:
+            platform_roles = set(user.user_roles.filter(
+                role__is_system=True, role__is_active=True,
+                role__code__in=['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'],
+            ).values_list('role__code', flat=True))
+            if platform_roles == {'SUPPORT_ADMIN'}:
+                serializer = getattr(result, 'child', result)
+                for field in ('subscription', 'plan_price', 'billing_cycle', 'current_period_end',
+                              'subscription_status', 'plan_name', 'plan_code'):
+                    serializer.fields.pop(field, None)
+        return result
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -100,10 +128,13 @@ class BusinessViewSet(viewsets.ModelViewSet):
         return Response({'success': True, 'data': stats})
 
     @action(detail=True, methods=['post'], url_path='toggle-status')
+    @transaction.atomic
     def toggle_status(self, request, pk=None):
         if not (request.user.is_superuser or request.user.user_roles.filter(role__code='SUPER_ADMIN').exists()):
             return Response({'success': False, 'error': {'message': 'Only Super Admin can suspend or activate tenants.'}}, status=status.HTTP_403_FORBIDDEN)
-        business = self.get_object()
+        business = Business.objects.select_for_update().get(pk=self.get_object().pk)
+        if 'expected_active' in request.data and request.data['expected_active'] is not business.is_active:
+            return Response({'error': {'message': 'Tenant status changed. Refresh before continuing.'}}, status=409)
         business.is_active = not business.is_active
         business.save(update_fields=['is_active', 'updated_at'])
         return Response({'success': True, 'data': BusinessSerializer(business).data})
@@ -111,8 +142,12 @@ class BusinessViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], permission_classes=[permissions.AllowAny], authentication_classes=[], url_path='public-list')
     def public_list(self, request):
         """Returns list of active registered companies for login company selector dropdown."""
-        businesses = Business.objects.filter(is_active=True).values('id', 'name', 'slug', 'city').order_by('name')
-        return Response({'success': True, 'data': list(businesses)})
+        cached = cache.get('wp:public_businesses')
+        if cached is not None:
+            return Response({'success': True, 'data': cached})
+        businesses = list(Business.objects.filter(is_active=True).values('id', 'name', 'slug', 'city').order_by('name'))
+        cache.set('wp:public_businesses', businesses, 30)
+        return Response({'success': True, 'data': businesses})
 
     @action(detail=False, methods=['post'], permission_classes=[permissions.AllowAny], authentication_classes=[], url_path='lookup-by-email')
     def lookup_by_email(self, request):

@@ -195,6 +195,7 @@ class ProfileView(views.APIView):
 
         return Response({'success': True, 'data': {
             'user': profile,
+            'mobile_api_version': 1,
             'businesses': [
                 {'id': company.pk, 'name': company.name, 'slug': company.slug,
                  'city': company.city, 'currency': company.currency}
@@ -378,7 +379,7 @@ class MemberGrantsView(views.APIView):
             user__is_superuser=False,
         ).exclude(user=request.user).exclude(user__user_roles__role__code__in=[
             'SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN', 'BUSINESS_OWNER',
-        ]).select_related('user').order_by('user__first_name', 'user__email').distinct()
+        ]).select_related('user').order_by('user__first_name', 'user__email')
 
     def get(self, request):
         allowed = PermissionService.get_user_permissions(request.user, request.business)

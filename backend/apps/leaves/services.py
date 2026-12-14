@@ -1,11 +1,21 @@
 from decimal import Decimal
 from django.db import transaction
+from rest_framework.exceptions import ValidationError
 from django.utils import timezone
 from apps.attendance.models import AttendanceRecord
 from .models import LeaveBalance, LeaveRequest, LeaveApproval, LeaveTransaction
 
 
 class LeaveService:
+    @staticmethod
+    def _lock_pending(request):
+        # Re-read inside the decision transaction after waiting for competing reviewers.
+        current = LeaveRequest.objects.select_for_update().get(pk=request.pk)
+        if current.status != LeaveRequest.Status.PENDING:
+            raise ValidationError('This request has already been decided. Refresh the leave list.')
+        return current
+
+
     @classmethod
     @transaction.atomic
     def apply_leave(cls, employee, leave_type, start_date, end_date, days, reason, is_half_day=False, emergency_contact=''):
@@ -27,6 +37,7 @@ class LeaveService:
     @classmethod
     @transaction.atomic
     def approve_leave(cls, leave_request, approver, comments=''):
+        leave_request = cls._lock_pending(leave_request)
         leave_request.status = LeaveRequest.Status.APPROVED
         leave_request.save(update_fields=['status'])
 
@@ -39,7 +50,7 @@ class LeaveService:
 
         # Update Leave Balance
         year = leave_request.start_date.year
-        bal, _ = LeaveBalance.objects.get_or_create(
+        bal, _ = LeaveBalance.objects.select_for_update().get_or_create(
             employee=leave_request.employee,
             leave_type=leave_request.leave_type,
             year=year,
@@ -83,6 +94,7 @@ class LeaveService:
     @classmethod
     @transaction.atomic
     def reject_leave(cls, leave_request, approver, comments=''):
+        leave_request = cls._lock_pending(leave_request)
         leave_request.status = LeaveRequest.Status.REJECTED
         leave_request.save(update_fields=['status'])
 

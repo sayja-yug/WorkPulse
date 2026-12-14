@@ -1,3 +1,5 @@
+from django.db import transaction
+from rest_framework.exceptions import ValidationError
 from common.permissions import HasPermission
 from decimal import Decimal
 from django.utils import timezone
@@ -34,16 +36,21 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                 branch_ids = PermissionService.get_accessible_branch_ids(user, business)
                 qs = qs.filter(employee__branch_id__in=branch_ids)
             else:
-                is_admin_or_owner = user.user_roles.filter(
-                    role__code__in=['BUSINESS_OWNER', 'HR_MANAGER', 'ACCOUNTANT', 'SUPER_ADMIN']
-                ).exists()
-                if not is_admin_or_owner:
+                roles = set(PermissionService.get_user_roles(user, business)) if business else set()
+                if not (roles & {'BUSINESS_OWNER', 'HR_MANAGER', 'ACCOUNTANT', 'SUPER_ADMIN'}):
                     qs = qs.filter(employee__user=user)
 
         return qs.order_by('-requested_at')
 
     def create(self, request, *args, **kwargs):
         return self._create_advance(request)
+
+    def _locked_record(self, *allowed):
+        scoped = self.get_object()
+        current = Advance.objects.select_for_update().get(pk=scoped.pk, business_id=scoped.business_id)
+        if current.status not in allowed:
+            raise ValidationError('The status has changed. Refresh before continuing.')
+        return current
 
     @action(detail=False, methods=['post'], url_path='request')
     def request_advance(self, request):
@@ -57,12 +64,12 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        from apps.accounts.services import PermissionService
         from apps.employees.models import Employee
         # Check if an explicit employee is passed by Owner / Admin
         employee_id = request.data.get('employee')
-        is_manager = request.user.is_superuser or request.user.user_roles.filter(
-            role__code__in=['BUSINESS_OWNER', 'HR_MANAGER', 'ACCOUNTANT', 'SUPER_ADMIN']
-        ).exists()
+        roles = set(PermissionService.get_user_roles(request.user, business))
+        is_manager = request.user.is_superuser or bool(roles & {'BUSINESS_OWNER', 'HR_MANAGER', 'ACCOUNTANT', 'SUPER_ADMIN'})
 
         if employee_id and is_manager:
             employee = Employee.objects.filter(business=business, id=employee_id).first()
@@ -72,6 +79,12 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             initial_status = request.data.get('status', Advance.Status.APPROVED)
+            if initial_status not in (Advance.Status.PENDING, Advance.Status.APPROVED):
+                raise ValidationError('Invalid starting status.')
+            if initial_status == Advance.Status.APPROVED and not PermissionService.has_permissions(
+                request.user, business, ['advance.approve']
+            ):
+                raise ValidationError('Approval permission is required to grant an advance.')
         else:
             # Employee self-request
             employee = Employee.objects.filter(business=business, user=request.user).first()
@@ -156,8 +169,9 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         }, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['patch', 'post'])
+    @transaction.atomic
     def approve(self, request, pk=None):
-        adv = self.get_object()
+        adv = self._locked_record('PENDING')
         adv.status = Advance.Status.APPROVED
         adv.approved_by = request.user
         adv.approved_at = timezone.now()
@@ -174,8 +188,9 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         return Response({'success': True, 'data': AdvanceSerializer(adv).data})
 
     @action(detail=True, methods=['patch', 'post'])
+    @transaction.atomic
     def reject(self, request, pk=None):
-        adv = self.get_object()
+        adv = self._locked_record('PENDING')
         adv.status = Advance.Status.REJECTED
         adv.save(update_fields=['status', 'updated_at'])
 
@@ -190,8 +205,9 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         return Response({'success': True, 'data': AdvanceSerializer(adv).data})
 
     @action(detail=True, methods=['patch', 'post'])
+    @transaction.atomic
     def disburse(self, request, pk=None):
-        adv = self.get_object()
+        adv = self._locked_record('APPROVED')
         adv.status = Advance.Status.DISBURSED
         adv.paid_at = timezone.now()
         adv.save(update_fields=['status', 'paid_at', 'updated_at'])
@@ -211,7 +227,7 @@ class LoanViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = LoanSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     permission_map = {'read': ['advance.view'], 'write': ['advance.approve'], 'create': ['advance.request'], 'request_advance': ['advance.request']}
-    queryset = Loan.objects.prefetch_related('repayments').all()
+    queryset = Loan.objects.select_related('employee').prefetch_related('repayments').order_by('-created_at', 'pk')
     filterset_fields = ['employee', 'status']
 
     @action(detail=True, methods=['patch', 'post'])
@@ -228,7 +244,7 @@ class ReimbursementViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = ReimbursementSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     permission_map = {'read': ['advance.view'], 'write': ['advance.approve'], 'create': ['advance.request'], 'request_advance': ['advance.request']}
-    queryset = Reimbursement.objects.all()
+    queryset = Reimbursement.objects.select_related('employee').order_by('-submitted_at', 'pk')
     filterset_fields = ['employee', 'status']
 
     @action(detail=True, methods=['patch', 'post'])

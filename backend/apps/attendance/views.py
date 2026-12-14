@@ -1,6 +1,9 @@
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
+from django.db import transaction
+from django.db.models import Q
+from rest_framework.exceptions import APIException
 from django.utils import timezone
 from rest_framework import viewsets, permissions, status, views
 from rest_framework.decorators import action
@@ -29,6 +32,30 @@ def get_or_link_employee(user, business):
             employee.user = user
             employee.save(update_fields=['user', 'updated_at'])
     return employee
+
+
+class AttendanceChanged(APIException):
+    status_code = 409
+    default_detail = 'Attendance changed. Refresh before punching again.'
+
+
+def check_snapshot(request, employee, action):
+    """Serialize mobile punches and compare the record the user reviewed."""
+    expected = request.headers.get('X-Attendance-Version')
+    if expected is None:
+        return  # Existing web clients do not send conditional writes.
+    Employee.objects.select_for_update().only('pk').get(pk=employee.pk)
+    today = timezone.localdate(timezone=business_zone(employee.business))
+    records = AttendanceRecord.objects.filter(employee=employee, business=employee.business)
+    record = records.filter(date=today).first()
+    if not record:
+        record = records.filter(date=today - timezone.timedelta(days=1),
+                                check_in__isnull=False, check_out__isnull=True).first()
+    version = record.updated_at.isoformat() if record else 'empty'
+    working = bool(record and record.check_in and not record.check_out)
+    if (version != expected or request.headers.get('X-Attendance-Day') != today.isoformat()
+            or (action == 'OUT') != working or (record and (record.check_out or record.is_locked))):
+        raise AttendanceChanged()
 
 
 class AttendanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
@@ -86,13 +113,53 @@ class AttendanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         )
         return Response({'success': True, 'data': AttendanceRecordSerializer(record).data})
 
+    @action(detail=False, methods=['get'], url_path='register')
+    def register(self, request):
+        """Scoped daily roster including employees without punches."""
+        business = request.business
+        employees, branches = workforce_scope(request, business)
+        today = timezone.localdate(timezone=business_zone(business))
+        day = serializers.DateField().run_validation(request.query_params.get('date', today))
+        if request.query_params.get('field') == 'true':
+            employees = employees.filter(is_field_employee=True)
+        term = request.query_params.get('search', '').strip()
+        if term:
+            employees = employees.filter(Q(first_name__icontains=term) | Q(last_name__icontains=term)
+                                         | Q(employee_code__icontains=term))
+        page = self.paginate_queryset(employees.select_related('branch').order_by('first_name', 'pk'))
+        days = Q(date=day)
+        if day == today:
+            days |= Q(date=day - timezone.timedelta(days=1), check_in__isnull=False, check_out__isnull=True)
+        records = {r.employee_id: r for r in AttendanceRecord.objects.filter(
+            days, business=business, employee__in=page).order_by('date')}
+        rows = []
+        for employee in page:
+            record = records.get(employee.pk)
+            rows.append({
+                'id': employee.pk, 'name': employee.full_name, 'code': employee.employee_code,
+                'branch': employee.branch.name if employee.branch else '',
+                'field': employee.is_field_employee,
+                'status': record.get_status_display() if record else 'Unmarked',
+                'date': record.date if record else day,
+                'in': record.check_in if record else None, 'out': record.check_out if record else None,
+                'version': record.updated_at.isoformat() if record else 'empty',
+                'can_mark': day == today and employee.status == Employee.Status.ACTIVE
+                            and not (record and (record.is_locked or record.check_out)),
+            })
+        result = self.get_paginated_response(rows)
+        result.data.update({'today': today, 'date': day, 'timezone': str(business_zone(business)),
+                            'branches': list(branches.values('id', 'name'))})
+        return result
+
     @action(detail=False, methods=['post'], url_path='punch-employee')
+    @transaction.atomic
     def punch_employee(self, request):
         """Allows HR/Manager to punch in (IN) or punch out (OUT) for any employee."""
         employee = self._selected_employee(request)
         punch_action = serializers.ChoiceField(choices=['IN', 'OUT']).run_validation(
             str(request.data.get('action', 'IN')).upper()
         )
+        check_snapshot(request, employee, punch_action)
         if punch_action == 'OUT':
             record = AttendanceService.check_out(
                 employee=employee,
@@ -123,6 +190,7 @@ class CheckInView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     required_permissions = ['attendance.mark_own']
 
+    @transaction.atomic
     def post(self, request):
         serializer = CheckInPunchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -135,6 +203,7 @@ class CheckInView(views.APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+        check_snapshot(request, employee, 'IN')
         record = AttendanceService.check_in(
             employee=employee,
             latitude=serializer.validated_data.get('latitude'),
@@ -151,6 +220,7 @@ class CheckOutView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     required_permissions = ['attendance.mark_own']
 
+    @transaction.atomic
     def post(self, request):
         serializer = CheckInPunchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -163,6 +233,7 @@ class CheckOutView(views.APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+        check_snapshot(request, employee, 'OUT')
         record = AttendanceService.check_out(
             employee=employee,
             latitude=serializer.validated_data.get('latitude'),

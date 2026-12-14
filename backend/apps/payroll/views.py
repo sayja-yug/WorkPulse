@@ -1,4 +1,7 @@
+from django.db import transaction
+from rest_framework.exceptions import ValidationError
 from common.permissions import HasPermission
+from django.db.models import Count
 from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
@@ -59,28 +62,27 @@ class PayrollRunViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = PayrollRunSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     permission_map = {'read': ['payroll.view'], 'write': ['payroll.calculate'], 'approve': ['payroll.approve'], 'disburse': ['payroll.approve']}
-    queryset = PayrollRun.objects.prefetch_related('items__components', 'items__employee').all()
+    queryset = PayrollRun.objects.annotate(items_total=Count('items', distinct=True)).prefetch_related('items__components', 'items__employee').order_by('-period_start', 'pk')
     filterset_fields = ['status']
 
+    def _locked_record(self, *allowed):
+        scoped = self.get_object()
+        current = PayrollRun.objects.select_for_update().get(pk=scoped.pk, business_id=scoped.business_id)
+        if current.status not in allowed:
+            raise ValidationError('The status has changed. Refresh before continuing.')
+        return current
+
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def calculate(self, request, pk=None):
-        payroll_run = self.get_object()
-        if payroll_run.status == PayrollRun.Status.APPROVED or payroll_run.status == PayrollRun.Status.LOCKED:
-            return Response(
-                {'success': False, 'error': {'message': 'Cannot recalculate locked or approved payroll.'}},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        payroll_run = self._locked_record('DRAFT', 'REVIEW')
         PayrollService.calculate_payroll_run(payroll_run)
         return Response({'success': True, 'data': PayrollRunSerializer(payroll_run).data})
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def approve(self, request, pk=None):
-        payroll_run = self.get_object()
-        if payroll_run.status == PayrollRun.Status.LOCKED:
-            return Response(
-                {'success': False, 'error': {'message': 'This payroll run is already locked.'}},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        payroll_run = self._locked_record('REVIEW')
         try:
             PayrollService.approve_and_lock(payroll_run, approved_by=request.user)
             return Response({'success': True, 'data': PayrollRunSerializer(payroll_run).data})
@@ -91,14 +93,14 @@ class PayrollRunViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             )
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def disburse(self, request, pk=None):
         """Execute salary disbursement for an approved or locked payroll run."""
-        payroll_run = self.get_object()
-        if payroll_run.status not in [PayrollRun.Status.APPROVED, PayrollRun.Status.LOCKED]:
-            return Response(
-                {'success': False, 'error': {'message': 'Payroll run must be APPROVED before disbursement.'}},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        payroll_run = self._locked_record('APPROVED', 'LOCKED')
+        if payroll_run.status == PayrollRun.Status.LOCKED and payroll_run.pay_date:
+            raise ValidationError('This payroll has already been disbursed.')
+        if not payroll_run.items.exists():
+            raise ValidationError('There are no salaries to disburse.')
 
         payment_mode = request.data.get('payment_mode', SalaryPayment.Mode.BANK_TRANSFER)
         payment_date = request.data.get('payment_date') or timezone.now().date()
@@ -227,7 +229,9 @@ class PayslipViewSet(viewsets.ReadOnlyModelViewSet):
         if not is_manager:
             qs = qs.filter(employee__user=user)
 
-        return qs.select_related('employee', 'payroll_item')
+        return qs.select_related(
+            'employee', 'employee__department', 'employee__designation', 'payroll_item'
+        ).prefetch_related('payroll_item__components').order_by('-generated_at', 'pk')
 
 
 class SalaryPaymentViewSet(viewsets.ModelViewSet):

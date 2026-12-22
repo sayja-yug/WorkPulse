@@ -1,0 +1,7 @@
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">@color/workpulse_green</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/workpulse_splash</item>
+        <item name="android:windowBackground">@color/workpulse_green</item>
+    </style>
+</resources>

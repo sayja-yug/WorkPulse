@@ -152,14 +152,17 @@ export const AuthProvider = ({ children }) => {
     window.location.reload();
   };
 
+  const canCreateCompany = !!user?.is_superuser || roles.includes('BUSINESS_OWNER');
+
   const createBusiness = async (businessData) => {
+    if (!canCreateCompany) throw new Error('Only company owners and platform superadmins can create companies.');
     const res = await api.post('/businesses/', businessData);
     const created = res.data?.data || res.data;
-    if (created?.id) {
-      localStorage.setItem('active_business_id', created.id);
-      await fetchSession();
-      window.location.reload();
-    }
+    if (!created?.id) throw new Error('Could not verify creation. Refresh your company list before trying again.');
+    localStorage.setItem('active_business_id', created.id);
+    sessionStorage.setItem('business_confirmed', 'true');
+    // Load the new membership and grants before offering role creation.
+    window.location.replace('/roles?setup=' + encodeURIComponent(created.id));
     return created;
   };
 
@@ -203,6 +206,7 @@ export const AuthProvider = ({ children }) => {
         selectBusiness,
         switchBusiness,
         createBusiness,
+        canCreateCompany,
         hasPermission,
         hasRole,
       }}

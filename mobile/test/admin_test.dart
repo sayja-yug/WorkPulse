@@ -117,6 +117,25 @@ class AdminApi implements AuthRepository {
 }
 
 void main() {
+  test('company creation is for owners and superusers only', () {
+    expect(account([]).canCreateCompany, isTrue);
+    expect(
+      account([], role: 'SUPER_ADMIN', root: true).canCreateCompany,
+      isTrue,
+    );
+    for (final role in [
+      'EMPLOYEE',
+      'HR_MANAGER',
+      'SUPPORT_ADMIN',
+      'BILLING_ADMIN',
+    ]) {
+      final member = account(['role.view', 'role.create'], role: role);
+      expect(member.canCreateCompany, isFalse);
+      expect(member.canCreateRole, isFalse);
+    }
+    expect(account([]).canCreateRole, isFalse);
+    expect(account(['role.view', 'role.create']).canCreateRole, isTrue);
+  });
   late AdminApi api;
   setUp(() => api = AdminApi());
   Future<void> open(WidgetTester t, Session user) async {

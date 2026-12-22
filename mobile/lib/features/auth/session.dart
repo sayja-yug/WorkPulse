@@ -37,6 +37,13 @@ class Session {
   final List<String> roles;
   final Set<String> permissions;
   final bool platform, superuser, legacyServer;
+  bool get canCreateCompany =>
+      superuser || (current != null && roles.contains('BUSINESS_OWNER'));
+  bool get canCreateRole =>
+      current != null &&
+      canCreateCompany &&
+      supports('role.create') &&
+      supports('role.view');
   bool get canToggleTenant => superuser && !legacyServer;
   // Preserve the server's actual grants. Hide only actions that rely on newer APIs.
   bool supports(String grant) =>

@@ -17,7 +17,7 @@ import { ROLE_LABELS } from '../../utils/constants';
 import arborisMark from '../../assets/arboris-mark.webp';
 
 export const PlatformLayout = () => {
-  const { user, activeRole, logout } = useAuth();
+  const { user, activeRole, logout, business } = useAuth();
   const { isSuperAdmin, isSupportAdmin, isBillingAdmin } = usePermissions();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -34,6 +34,9 @@ export const PlatformLayout = () => {
       icon: Building2,
       visible: isSuperAdmin || isSupportAdmin || isBillingAdmin,
     },
+    { name: 'Create company', path: '/select-business?create=1', icon: Building2, visible: user?.is_superuser },
+    { name: 'Switch company', path: '/select-business', icon: Building2, visible: user?.is_superuser && !!business },
+    { name: 'Company roles', path: '/roles', icon: ShieldAlert, visible: user?.is_superuser && !!business },
     {
       name: 'Plans & Billing',
       path: '/platform/billing',

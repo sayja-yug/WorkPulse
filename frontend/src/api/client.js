@@ -24,6 +24,9 @@ api.interceptors.request.use(
     }
 
     const businessId = localStorage.getItem('active_business_id');
+    if (config.businessId && config.businessId !== businessId) {
+      return Promise.reject(new Error('Company changed. Refresh this page.'));
+    }
     if (businessId) {
       config.headers['X-Business-ID'] = businessId;
     }

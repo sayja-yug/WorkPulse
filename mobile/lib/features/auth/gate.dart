@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../brand.dart';
+import '../admin/admin.dart';
+import '../companies/create.dart';
 import '../companies/directory.dart';
 import '../companies/picker.dart';
 import 'session.dart';
@@ -62,6 +64,38 @@ class _AuthGateState extends ConsumerState<AuthGate> {
           busy = false;
         });
       }
+    }
+  }
+
+  Future<void> addRole(Session user) async {
+    final saved = await createRole(context, auth, user);
+    if (!mounted) return;
+    if (saved == false) {
+      await run(auth.restore, restoring: true);
+    } else if (saved == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Role created for ${user.current!.name}')),
+      );
+      await run(auth.restore, restoring: true);
+    }
+  }
+
+  Future<void> addCompany() async {
+    final id = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CompanyDialog(api: auth),
+    );
+    if (!mounted || id == null) return;
+    if (id.isEmpty) return run(auth.restore, restoring: true);
+    ref.invalidate(companiesProvider);
+    await run(() => auth.switchTo(id));
+    final user = session;
+    if (mounted &&
+        user != null &&
+        user.businessId == id &&
+        user.canCreateRole) {
+      await addRole(user);
     }
   }
 
@@ -132,13 +166,18 @@ class _AuthGateState extends ConsumerState<AuthGate> {
             'Server · ${Uri.parse(auth.api.options.baseUrl).host}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (user.platform)
-            const Text('Platform administration')
-          else if (user.current == null)
+          if (user.platform) const Text('Platform administration'),
+          if (user.canCreateCompany)
+            FilledButton.icon(
+              onPressed: addCompany,
+              icon: const Icon(Icons.add_business),
+              label: const Text('Create company'),
+            ),
+          if (!user.platform && user.current == null)
             const Text(
               'No active company membership. Contact your administrator.',
-            )
-          else ...[
+            ),
+          if (user.current != null) ...[
             Text(
               user.current!.name,
               style: Theme.of(context).textTheme.titleLarge,
@@ -146,6 +185,12 @@ class _AuthGateState extends ConsumerState<AuthGate> {
             if (user.roles.isNotEmpty)
               Text(
                 user.roles.map((role) => role.replaceAll('_', ' ')).join(' · '),
+              ),
+            if (user.canCreateRole)
+              OutlinedButton.icon(
+                onPressed: () => addRole(user),
+                icon: const Icon(Icons.admin_panel_settings_outlined),
+                label: const Text('Create role'),
               ),
             if (user.companies.length > 1) ...[
               const Divider(),

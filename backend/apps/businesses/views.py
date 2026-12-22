@@ -23,7 +23,9 @@ class BusinessViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
 
     def get_permissions(self):
-        if self.action in ['create', 'toggle_status']:
+        if self.action == 'create':
+            return [permissions.IsAuthenticated(), (IsSuperAdmin | IsBusinessOwner)()]
+        if self.action == 'toggle_status':
             return [permissions.IsAuthenticated(), IsSuperAdmin()]
         return super().get_permissions()
 
@@ -74,6 +76,7 @@ class BusinessViewSet(viewsets.ModelViewSet):
             user=request.user,
             validated_data=serializer.validated_data
         )
+        cache.delete('wp:public_businesses')
         return Response(
             {'success': True, 'data': BusinessSerializer(business).data},
             status=status.HTTP_201_CREATED

@@ -1,5 +1,15 @@
 part of 'admin.dart';
 
+Future<bool?> createRole(
+  BuildContext context,
+  AuthRepository api,
+  Session user,
+) => showDialog<bool>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => _Permissions(api: api, user: user),
+);
+
 class _Permissions extends StatefulWidget {
   const _Permissions({
     required this.api,
@@ -166,7 +176,10 @@ class _PermissionsState extends State<_Permissions> {
                       initialValue: code,
                       maxLength: 50,
                       decoration: const InputDecoration(labelText: 'Role code'),
-                      validator: (v) => v!.trim().isEmpty ? 'Required' : null,
+                      validator: (v) =>
+                          RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(v!.trim())
+                          ? null
+                          : 'Start with a letter. Use letters, digits or underscores.',
                       onChanged: (s) => code = s.trim().toUpperCase(),
                     ),
                   ],
@@ -233,7 +246,10 @@ class _PermissionsState extends State<_Permissions> {
             TextButton(onPressed: load, child: const Text('Retry'))
           else if (!busy && widget.role == null)
             FilledButton(
-              onPressed: saving || !creating && add.isEmpty && remove.isEmpty
+              onPressed:
+                  saving ||
+                      creating && selected.isEmpty ||
+                      !creating && add.isEmpty && remove.isEmpty
                   ? null
                   : submit,
               child: Text(review ? 'Confirm' : 'Review'),

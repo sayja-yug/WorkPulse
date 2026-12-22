@@ -25,7 +25,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS, ROLE_BADGE_COLORS } from '../../utils/constants';
 import { UI_LABELS } from '../../constants/labels';
-import { Modal } from '../ui/Modal';
+import { useNavigate } from 'react-router-dom';
 import arborisMark from '../../assets/arboris-mark.webp';
 
 export const Sidebar = ({
@@ -42,27 +42,16 @@ export const Sidebar = ({
     business,
     businesses,
     switchBusiness,
-    createBusiness,
+    canCreateCompany,
     logout,
     assignedBranch,
   } = useAuth();
 
   // Company Switcher State
   const [showCompanyMenu, setShowCompanyMenu] = useState(false);
-  const [showNewBizModal, setShowNewBizModal] = useState(false);
-  const [creatingBiz, setCreatingBiz] = useState(false);
-  const [bizForm, setBizForm] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    city: '',
-    currency: 'INR',
-  });
-
+  const navigate = useNavigate();
   const companyMenuRef = useRef(null);
 
-  const isSuperAdmin = activeRole === 'SUPER_ADMIN' || user?.is_superuser;
-  const isOwner = activeRole === 'BUSINESS_OWNER' || isSuperAdmin;
   const roleLabel = ROLE_LABELS[activeRole] || activeRole;
   const isEmployeeRole = activeRole === 'EMPLOYEE' || activeRole === 'FIELD_EMPLOYEE';
 
@@ -75,21 +64,6 @@ export const Sidebar = ({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  const handleCreateBusiness = async (e) => {
-    e.preventDefault();
-    if (!bizForm.name.trim()) return;
-    try {
-      setCreatingBiz(true);
-      await createBusiness(bizForm);
-      setShowNewBizModal(false);
-      setShowCompanyMenu(false);
-    } catch (err) {
-      alert(err.response?.data?.error?.message || 'Failed to create new company');
-    } finally {
-      setCreatingBiz(false);
-    }
-  };
 
   // Grouped Navigation: 5 clear headings + top Dashboard
   const navSections = [
@@ -294,18 +268,18 @@ export const Sidebar = ({
               })}
             </div>
 
-            {isSuperAdmin && (
+            {canCreateCompany && (
               <div className="p-1.5 border-t border-zinc-800">
                 <button
                   type="button"
                   onClick={() => {
                     setShowCompanyMenu(false);
-                    setShowNewBizModal(true);
+                    navigate('/select-business?create=1');
                   }}
                   className="w-full px-2.5 py-1.5 text-xs font-semibold text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Create New Company</span>
+                  <span>Create company</span>
                 </button>
               </div>
             )}
@@ -421,66 +395,6 @@ export const Sidebar = ({
         </div>
       </div>
 
-      {/* 5. Add New Company Modal (Super Admin only) */}
-      {isSuperAdmin && (
-        <Modal
-          isOpen={showNewBizModal}
-          onClose={() => setShowNewBizModal(false)}
-          title="Add New Platform Tenant Company"
-        >
-          <form onSubmit={handleCreateBusiness} className="space-y-3">
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">Company Name *</label>
-              <input
-                type="text"
-                required
-                value={bizForm.name}
-                onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })}
-                placeholder="e.g. Acme Industries Ltd"
-                className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg outline-none focus:ring-2 focus:ring-zinc-900"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Company Email</label>
-                <input
-                  type="email"
-                  value={bizForm.email}
-                  onChange={(e) => setBizForm({ ...bizForm, email: e.target.value })}
-                  placeholder="contact@company.com"
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">City</label>
-                <input
-                  type="text"
-                  value={bizForm.city}
-                  onChange={(e) => setBizForm({ ...bizForm, city: e.target.value })}
-                  placeholder="e.g. Mumbai"
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg outline-none"
-                />
-              </div>
-            </div>
-            <div className="pt-3 border-t border-zinc-200 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowNewBizModal(false)}
-                className="px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 rounded-lg"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={creatingBiz}
-                className="px-4 py-1.5 text-xs font-bold bg-zinc-900 hover:bg-black text-white rounded-lg shadow-sm"
-              >
-                {creatingBiz ? 'Creating...' : 'Create Company'}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
     </aside>
   );
 };

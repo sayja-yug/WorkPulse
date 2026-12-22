@@ -318,8 +318,8 @@ class RoleListView(generics.ListAPIView):
             return Role.objects.filter(
                 models.Q(is_system=True) | models.Q(business=business),
                 is_active=True,
-            )
-        return Role.objects.filter(is_system=True, is_active=True)
+            ).order_by('is_system', 'name', 'pk')
+        return Role.objects.filter(is_system=True, is_active=True).order_by('name', 'pk')
 
 
 class RoleDetailView(generics.RetrieveAPIView):
@@ -480,7 +480,7 @@ class PermissionListView(generics.ListAPIView):
     def get_queryset(self):
         return PermissionService.tenant_permissions().filter(
             code__in=PermissionService.get_user_permissions(self.request.user, self.request.business)
-        )
+        ).order_by('module', 'code', 'pk')
     filterset_fields = ['module']
     search_fields = ['name', 'code']
 

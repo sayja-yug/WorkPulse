@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { ShieldCheck, Plus, Key } from 'lucide-react';
@@ -6,21 +7,37 @@ import { Loader } from '../components/ui/Loader';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
 
+async function listAll(path, businessId) {
+  const rows = [];
+  for (let page = 1; ; page++) {
+    const { data } = await api.get(path, { businessId, params: { page, page_size: 100 } });
+    rows.push(...(data.results || data.data || data));
+    if (!data.next) return rows;
+  }
+}
+
 export const RolesPermissions = () => {
-  const { hasRole, hasPermission, permissions: ownPermissions } = useAuth();
-  const canDelegate = hasRole('BUSINESS_OWNER') && hasPermission('role.assign');
+  const { business, hasRole, hasPermission, permissions: ownPermissions } = useAuth();
+  const businessId = business?.id;
+  const canCreate = !!businessId && hasRole('BUSINESS_OWNER') && hasPermission('role.create');
+  const [params, setParams] = useSearchParams();
+  const [selected, setSelected] = useState([]);
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const canDelegate = !!businessId && hasRole('BUSINESS_OWNER') && hasPermission('role.assign');
   const [members, setMembers] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState([]);
   const [notice, setNotice] = useState('');
   useEffect(() => {
-    if (canDelegate) api.get('/auth/member-grants/').then(res => setMembers(res.data.data))
+    if (canDelegate) api.get('/auth/member-grants/', { businessId }).then(res => setMembers(res.data.data))
       .catch(() => setNotice('Unable to load company members.'));
-  }, [canDelegate]);
+  }, [canDelegate, businessId]);
   const saveGrants = async () => {
     setSubmitting(true);
     try {
-      const res = await api.patch('/auth/member-grants/', { user_id: selectedId, permissions: draft });
+      const res = await api.patch('/auth/member-grants/', { user_id: selectedId, permissions: draft }, { businessId });
       setMembers(prev => prev.map(member => member.id === selectedId ? {...member, permissions: res.data.data.permissions} : member));
       setNotice('Permissions saved.');
     } catch { setNotice('Unable to save permissions.'); }
@@ -36,47 +53,63 @@ export const RolesPermissions = () => {
   const fetchRbac = async () => {
     try {
       setLoading(true);
-      const [rRes, pRes] = await Promise.allSettled([
-        api.get('/auth/roles/'),
-        api.get('/auth/permissions/'),
+      const [allRoles, allPermissions] = await Promise.all([
+        listAll('/auth/roles/', businessId),
+        listAll('/auth/permissions/', businessId),
       ]);
-      if (rRes.status === 'fulfilled') {
-        const d = rRes.value.data?.data || rRes.value.data?.results || rRes.value.data || [];
-        setRoles(Array.isArray(d) ? d : []);
-      }
-      if (pRes.status === 'fulfilled') {
-        const d = pRes.value.data?.data || pRes.value.data?.results || pRes.value.data || [];
-        setPermissions(Array.isArray(d) ? d : []);
-      }
+      setRoles(allRoles);
+      setPermissions(allPermissions);
+    } catch {
+      setError('Unable to load roles and permissions. Refresh the page to try again.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchRbac();
-  }, []);
+    if (businessId) fetchRbac();
+  }, [businessId]);
+
+  useEffect(() => {
+    if (!params.has('setup')) return;
+    if (canCreate && params.get('setup') === businessId) setShowModal(true);
+    else setStatus('Check your active company before creating a role.');
+    setParams({}, { replace: true });
+  }, [params, canCreate, businessId, setParams]);
+
+  const close = () => {
+    setShowModal(false);
+    setRoleForm({ name: '', code: '', description: '' });
+    setSearch('');
+    setSelected([]);
+    setError('');
+  };
 
   const handleCreateRole = async (e) => {
     e.preventDefault();
+    if (!canCreate || submitting || !selected.length || !roleForm.name.trim()) return;
     try {
       setSubmitting(true);
       await api.post('/auth/roles/create/', {
-        ...roleForm,
-        code: roleForm.code.toUpperCase().replace(/\s+/g, '_'),
-      });
-      setShowModal(false);
-      setRoleForm({ name: '', code: '', description: '' });
+        ...roleForm, name: roleForm.name.trim(), code: roleForm.code.toUpperCase(),
+        permission_ids: selected,
+      }, { businessId });
+      setStatus(roleForm.name.trim() + ' created for ' + business.name + ' with ' + selected.length + ' permissions.');
+      close();
       fetchRbac();
     } catch (err) {
-      alert(err.response?.data?.error?.message || 'Failed to create role');
+      const data = err.response?.data;
+      setError(data?.error?.message || data?.code?.[0] || 'Could not save the role. Check the code and refresh your company access.');
     } finally {
       setSubmitting(false);
     }
   };
 
+  if (!businessId) return <p>Select a company to manage its roles.</p>;
   return (
     <div className="space-y-6">
+      {status && <p role="status" className="text-sm font-medium">{status}</p>}
+      {!showModal && error && <p role="alert">{error}</p>}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-zinc-950 tracking-tight flex items-center gap-2">
@@ -84,11 +117,11 @@ export const RolesPermissions = () => {
             <span>Roles &amp; Permissions (RBAC)</span>
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Manage system roles, custom business roles, and granular permission contracts
+            Company &middot; {business.name}
           </p>
         </div>
 
-        {hasRole('BUSINESS_OWNER') && hasPermission('role.create') && <button
+        {canCreate && <button
           onClick={() => setShowModal(true)}
           className="flex items-center gap-2 px-4 py-2 bg-zinc-950 hover:bg-black text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
         >
@@ -171,14 +204,14 @@ export const RolesPermissions = () => {
         </div>
       )}
 
-      <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Create Custom Business Role">
+      <Modal isOpen={showModal} onClose={() => !submitting && close()} title="Create role" subtitle={business.name}>
         <form onSubmit={handleCreateRole} className="space-y-3 text-xs">
           <div>
             <label className="block text-[11px] font-semibold text-zinc-700  mb-1">Role Name *</label>
             <input
               type="text"
               required
-              value={roleForm.name}
+              maxLength={100} value={roleForm.name}
               onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })}
               placeholder="e.g. Payroll Reviewer"
               className="w-full px-3 py-1.5 text-xs border border-zinc-300  rounded-lg bg-white  text-zinc-900  outline-none focus:ring-1 focus:ring-zinc-950"
@@ -189,7 +222,7 @@ export const RolesPermissions = () => {
             <input
               type="text"
               required
-              value={roleForm.code}
+              maxLength={50} pattern="[A-Za-z][A-Za-z0-9_]*" title="Start with a letter and use letters, numbers or underscores" value={roleForm.code}
               onChange={(e) => setRoleForm({ ...roleForm, code: e.target.value })}
               placeholder="PAYROLL_REVIEWER"
               className="w-full px-3 py-1.5 text-xs border border-zinc-300  rounded-lg bg-white  text-zinc-900  outline-none focus:ring-1 focus:ring-zinc-950 font-mono uppercase"
@@ -204,11 +237,30 @@ export const RolesPermissions = () => {
               className="w-full px-3 py-1.5 text-xs border border-zinc-300  rounded-lg bg-white  text-zinc-900  outline-none focus:ring-1 focus:ring-zinc-950"
             />
           </div>
+          <fieldset disabled={submitting} className="space-y-2">
+            <legend className="font-semibold">Permissions for {business.name} ({selected.length} selected)</legend>
+            <input type="search" placeholder="Search permissions" aria-label="Search permissions"
+              className="w-full rounded-lg border border-zinc-300 px-3 py-2"
+              value={search} onChange={e => setSearch(e.target.value)} />
+            <div className="max-h-48 overflow-auto divide-y divide-zinc-100">
+              {loading ? <p>Loading permissions...</p> : permissions.filter(p =>
+                (p.name + ' ' + p.code).toLowerCase().includes(search.trim().toLowerCase())
+              ).map(p => (
+                <label key={p.id} className="flex items-center gap-2 py-2 cursor-pointer">
+                  <input type="checkbox" checked={selected.includes(p.id)}
+                    onChange={e => setSelected(e.target.checked ? [...selected, p.id] : selected.filter(id => id !== p.id))} />
+                  <span>{p.name} <small className="text-zinc-500">{p.code}</small></span>
+                </label>
+              ))}
+            </div>
+            {!selected.length && <p>Choose at least one permission.</p>}
+          </fieldset>
+          {error && <p role="alert" className="text-red-700">{error}</p>}
           <div className="pt-3 border-t border-zinc-200  flex justify-end gap-2">
-            <button type="button" onClick={() => setShowModal(false)} className="px-3 py-1.5 text-xs font-semibold text-zinc-600  hover:bg-zinc-100  rounded-lg cursor-pointer">
+            <button type="button" disabled={submitting} onClick={close} className="px-3 py-1.5 text-xs font-semibold text-zinc-600  hover:bg-zinc-100  rounded-lg cursor-pointer">
               Cancel
             </button>
-            <button type="submit" disabled={submitting} className="px-4 py-1.5 text-xs font-bold bg-zinc-950 hover:bg-black text-white    rounded-lg shadow-xs cursor-pointer">
+            <button type="submit" disabled={submitting || loading || !selected.length || !roleForm.name.trim()} className="px-4 py-1.5 text-xs font-bold bg-zinc-950 hover:bg-black text-white disabled:opacity-50 rounded-lg shadow-xs cursor-pointer">
               {submitting ? 'Creating...' : 'Create Role'}
             </button>
           </div>

@@ -30,7 +30,13 @@ enum AdminSection {
   static List<AdminSection> available(Session user) {
     final can = user.supports;
     if (user.platform && user.legacyServer && !user.billingAccess) return [];
-    if (user.platform) return [tenants, if (user.billingAccess) billing];
+    if (user.platform) {
+      return [
+        tenants,
+        if (user.billingAccess) billing,
+        if (user.canCreateRole) roles,
+      ];
+    }
     if (user.current == null) return [];
     final owner = user.roles.contains('BUSINESS_OWNER');
     return [
@@ -463,9 +469,7 @@ class _AdminPageState extends State<AdminPage> {
             bankOpen ? 'Close bank report' : 'Open confidential bank report',
           ),
         ),
-      if (section == AdminSection.roles &&
-          widget.user.roles.contains('BUSINESS_OWNER') &&
-          widget.user.permissions.contains('role.create'))
+      if (section == AdminSection.roles && widget.user.canCreateRole)
         FilledButton(
           onPressed: () => access(),
           child: const Text('Create role'),

@@ -1607,7 +1607,7 @@ export const Payroll = () => {
                   <div>
                     <h3 className="text-base font-extrabold text-zinc-950 tracking-tight flex items-center gap-2">
                       <Building className="w-4 h-4 text-zinc-900" />
-                      <span>{business?.name || 'Trinetra Technologies Pvt Ltd'}</span>
+                      <span>{business?.name || 'Your company'}</span>
                     </h3>
                     <p className="text-[11px] text-zinc-500">Corporate Campus (HQ) &bull; Verified Workforce Platform</p>
                   </div>

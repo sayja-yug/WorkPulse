@@ -9,140 +9,14 @@ import {
   ArrowRight,
   Building,
   CheckCircle2,
-  ShieldCheck,
   Building2,
   AlertCircle,
   Briefcase,
   Users,
   Eye,
   EyeOff,
-  Sparkles,
-  MapPin,
 } from 'lucide-react';
 import arborisLogo from '../assets/arboris-logo.webp';
-
-const DEMO_ACCOUNTS = [
-  {
-    id: 'owner',
-    category: 'management',
-    roleName: 'Business Owner',
-    icon: '👑',
-    name: 'Vikram Aditya',
-    email: 'owner@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'All Branches (Company-Wide)',
-    branchCode: 'HQ / BLR / MUM',
-    desc: 'Full org control, all 3 branches, settings & financials',
-  },
-  {
-    id: 'hr',
-    category: 'management',
-    roleName: 'HR Manager',
-    icon: '💼',
-    name: 'Pooja Sharma',
-    email: 'hr@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Corporate Campus (HQ Noida)',
-    branchCode: 'HQ Noida',
-    desc: 'Org-wide HR, employee directory, leaves & policies',
-  },
-  {
-    id: 'bm_blr',
-    category: 'branch',
-    roleName: 'Branch Manager (BLR)',
-    icon: '🏢',
-    name: 'Rahul Verma',
-    email: 'branchmanager@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Innovation Center (Bengaluru)',
-    branchCode: 'Bengaluru Hub',
-    desc: 'Scoped to Bengaluru branch employees, shifts & local ops',
-  },
-  {
-    id: 'bm_mum',
-    category: 'branch',
-    roleName: 'Branch Manager (MUM)',
-    icon: '🏢',
-    name: 'Kunal Shah',
-    email: 'bm.mumbai@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Western Hub (Mumbai BKC)',
-    branchCode: 'Mumbai Hub',
-    desc: 'Scoped to Mumbai branch team, attendance & roster ops',
-  },
-  {
-    id: 'accountant',
-    category: 'management',
-    roleName: 'Accountant',
-    icon: '💰',
-    name: 'Amit Singhal',
-    email: 'accountant@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Corporate Campus (Finance Dept)',
-    branchCode: 'Finance HQ',
-    desc: 'Payroll runs, salary structures, cashbook & advances',
-  },
-  {
-    id: 'supervisor',
-    category: 'staff',
-    roleName: 'Shift Supervisor',
-    icon: '📋',
-    name: 'Suresh Nair',
-    email: 'supervisor@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Western Hub (Operations)',
-    branchCode: 'Mumbai Hub',
-    desc: 'Daily shift roster, team approvals & check-ins',
-  },
-  {
-    id: 'employee',
-    category: 'staff',
-    roleName: 'Employee (HQ)',
-    icon: '👤',
-    name: 'Ananya Patel',
-    email: 'employee@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Corporate Campus (Noida HQ)',
-    branchCode: 'HQ Noida',
-    desc: 'Self-service portal, check-in punch, leaves & payslips',
-  },
-  {
-    id: 'field',
-    category: 'staff',
-    roleName: 'Field Staff (Sales)',
-    icon: '📍',
-    name: 'Rajesh Kumar',
-    email: 'field@trinetra.com',
-    companyKey: 'trinetra',
-    branchName: 'Western Hub (Enterprise Sales)',
-    branchCode: 'Mumbai Hub',
-    desc: 'Field punch, client visits, GPS tracking & expense claims',
-  },
-  {
-    id: 'superadmin',
-    category: 'platform',
-    roleName: 'Super Admin',
-    icon: '🛡️',
-    name: 'Alexander Pierce',
-    email: 'superadmin@workpulse.com',
-    companyId: 'PLATFORM_ADMIN',
-    branchName: 'Arboris Group Platform Governance',
-    branchCode: 'SaaS Platform',
-    desc: 'Platform master admin, tenant accounts & subscriptions',
-  },
-  {
-    id: 'apex_emp',
-    category: 'platform',
-    roleName: 'Apex Global Employee',
-    icon: '🌐',
-    name: 'Ananya Patel (Apex)',
-    email: 'employee@apexglobal.com',
-    companyKey: 'apex',
-    branchName: 'Apex Global R&D Hub',
-    branchCode: 'Separate Tenant',
-    desc: 'Test multi-tenant isolation in a completely separate business',
-  },
-];
 
 export const Login = () => {
   const [isRegistering, setIsRegistering] = useState(false);
@@ -151,11 +25,6 @@ export const Login = () => {
   // Companies list for dropdown
   const [companies, setCompanies] = useState([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
-  const [autoDetectedCompany, setAutoDetectedCompany] = useState(null);
-
-  // Demo account quick selector
-  const [selectedDemoAcc, setSelectedDemoAcc] = useState(null);
-  const [demoCategory, setDemoCategory] = useState('all');
 
   // Login / Account state
   const [email, setEmail] = useState('');
@@ -262,27 +131,6 @@ export const Login = () => {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleQuickFill = (acc) => {
-    setError('');
-    setSelectedDemoAcc(acc);
-
-    if (acc.companyId === 'PLATFORM_ADMIN') {
-      setSelectedCompanyId('PLATFORM_ADMIN');
-      setAutoDetectedCompany({ name: 'Arboris Group Platform Governance (Super Admin)' });
-    } else {
-      const targetCompany = companies.find((c) =>
-        c.name.toLowerCase().includes(acc.companyKey === 'apex' ? 'apex' : 'trinetra')
-      );
-      if (targetCompany) {
-        setSelectedCompanyId(targetCompany.id);
-        setAutoDetectedCompany(targetCompany);
-      }
-    }
-
-    setEmail(acc.email);
-    setPassword('WorkPulse@2026');
   };
 
   const selectedCompanyName =
@@ -431,7 +279,6 @@ export const Login = () => {
                       value={selectedCompanyId}
                       onChange={(e) => {
                         setSelectedCompanyId(e.target.value);
-                        setAutoDetectedCompany(null);
                         setError('');
                       }}
                       required
@@ -463,12 +310,6 @@ export const Login = () => {
                       </button>
                     </p>
                   )}
-                  {autoDetectedCompany && (
-                    <p className="text-[11px] text-zinc-700 font-medium mt-1 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>Auto-detected: {autoDetectedCompany.name}</span>
-                    </p>
-                  )}
                   <p className="text-[10px] text-zinc-500 mt-1">
                     * Employees can only log into their registered organization.
                   </p>
@@ -486,7 +327,7 @@ export const Login = () => {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. employee@trinetra.com"
+                      placeholder="you@company.com"
                       className="w-full pl-9 pr-3 py-2 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
                     />
                   </div>
@@ -519,22 +360,6 @@ export const Login = () => {
                   </div>
                 </div>
 
-                {/* Selected demo account preview pill */}
-                {selectedDemoAcc && (
-                  <div className="mt-2 p-2 rounded-lg bg-zinc-50 border border-zinc-200 text-[11px] text-zinc-800 flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 truncate">
-                      <span className="text-sm shrink-0">{selectedDemoAcc.icon}</span>
-                      <span className="truncate">
-                        <strong>{selectedDemoAcc.roleName}:</strong> {selectedDemoAcc.name} &bull;{' '}
-                        <span className="text-zinc-500">{selectedDemoAcc.branchName}</span>
-                      </span>
-                    </div>
-                    <span className="text-[9px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">
-                      Auto-Filled
-                    </span>
-                  </div>
-                )}
-
                 <button
                   type="submit"
                   disabled={isLoading}
@@ -550,92 +375,6 @@ export const Login = () => {
                   )}
                 </button>
               </form>
-
-              {/* Demo quick credential helper */}
-              <div className="mt-4 pt-3 border-t border-zinc-200">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] uppercase font-bold text-zinc-900 tracking-wider flex items-center gap-1">
-                    <span>⚡ Demo Accounts by Role &amp; Branch</span>
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-medium">Click any to test role &amp; branch view</span>
-                </div>
-
-                {/* Filter category pills */}
-                <div className="flex items-center gap-1 mb-2 overflow-x-auto pb-1 text-[10px]">
-                  {[
-                    { id: 'all', label: `All Roles (${DEMO_ACCOUNTS.length})` },
-                    { id: 'management', label: 'HQ & Leaders' },
-                    { id: 'branch', label: 'Branch Managers' },
-                    { id: 'staff', label: 'Staff & Field' },
-                    { id: 'platform', label: 'Other Tenants' },
-                  ].map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setDemoCategory(cat.id)}
-                      className={`px-2 py-0.5 rounded-md font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                        demoCategory === cat.id
-                          ? 'bg-zinc-950 text-white'
-                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Grid of demo quick accounts */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[220px] overflow-y-auto pr-1">
-                  {DEMO_ACCOUNTS.filter(
-                    (acc) => demoCategory === 'all' || acc.category === demoCategory
-                  ).map((acc) => {
-                    const isSelected = email === acc.email;
-                    return (
-                      <button
-                        key={acc.id}
-                        type="button"
-                        onClick={() => handleQuickFill(acc)}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                          isSelected
-                            ? 'bg-zinc-950 text-white border-zinc-950 shadow-xs ring-1 ring-zinc-950'
-                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-900 border-zinc-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 w-full">
-                          <span className="font-bold text-[11px] truncate flex items-center gap-1">
-                            <span>{acc.icon}</span>
-                            <span>{acc.roleName}</span>
-                          </span>
-                          <span
-                            className={`text-[9px] px-1.5 py-0.2 rounded font-mono font-medium shrink-0 ${
-                              isSelected
-                                ? 'bg-zinc-800 text-zinc-200'
-                                : 'bg-zinc-200 text-zinc-700'
-                            }`}
-                          >
-                            {acc.branchCode}
-                          </span>
-                        </div>
-                        <div className="mt-1">
-                          <p className={`text-[10px] font-semibold truncate ${isSelected ? 'text-zinc-200' : 'text-zinc-800'}`}>
-                            {acc.name}
-                          </p>
-                          <p className={`text-[9px] font-mono truncate ${isSelected ? 'text-zinc-400' : 'text-zinc-500'}`}>
-                            {acc.email}
-                          </p>
-                        </div>
-                        <p
-                          className={`text-[9px] mt-1 pt-1 border-t truncate ${
-                            isSelected ? 'border-zinc-800 text-zinc-300' : 'border-zinc-200 text-zinc-500'
-                          }`}
-                        >
-                          📍 {acc.branchName}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             </>
           ) : regStep === 'account' ? (
             /* Owner Registration Step 1 */

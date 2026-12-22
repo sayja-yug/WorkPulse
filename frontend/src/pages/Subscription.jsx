@@ -59,7 +59,7 @@ export const Subscription = () => {
     return <Loader message="Loading company subscription & billing details..." />;
   }
 
-  const companyName = currentSub?.business_name || business?.name || 'Trinetra Technologies Pvt Ltd';
+  const companyName = currentSub?.business_name || business?.name || 'Your company';
   const planName = currentSub?.plan_name || 'Professional Suite';
   const planCode = currentSub?.plan_code || 'PRO';
 

@@ -113,7 +113,7 @@ export const BusinessSelection = () => {
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. Trinetra Retail Pvt Ltd"
+              placeholder="Your registered company name"
               className="w-full px-3 py-2 border border-zinc-300  bg-white  text-zinc-900  rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950  outline-none"
             />
           </div>

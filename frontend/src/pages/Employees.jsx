@@ -1696,7 +1696,7 @@ export const Employees = () => {
                     <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Work Email Address *</label>
                     <input
                       type="email"
-                      placeholder="e.g. anjali.sharma@trinetra.com"
+                      placeholder="employee@company.com"
                       required
                       value={formData.email}
                       onChange={(e) => setFormData({ ...formData, email: e.target.value })}

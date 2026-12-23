@@ -248,13 +248,18 @@ function DashboardContent() {
     <div className={canReport ? 'grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-4' : ''}>
       {canReport && <section className={`${panel} p-4 sm:p-5`}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-bold flex items-center gap-2"><ChartNoAxesColumnIncreasing size={17} />Attendance trend</h2><span className="text-xs text-zinc-500">Present · last 7 days</span></div>
-        <div className="h-40 mt-3">
+        <div className="relative h-40 mt-3">
           {current && <ResponsiveContainer width="100%" height="100%"><AreaChart data={current.trend} margin={{ top: 6, right: 12, bottom: 0, left: -25 }}>
             <defs><linearGradient id="attendance-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#88a58b" stopOpacity={0.40} /><stop offset="1" stopColor="#88a58b" stopOpacity={0.04} /></linearGradient></defs>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e0e5dc" /><XAxis dataKey="date" tickFormatter={value => new Date(value + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'short' })} tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
             <YAxis allowDecimals={false} tick={{ fontSize: 10 }} axisLine={false} tickLine={false} /><Tooltip />
             <Area name="Present" dataKey="present" type="monotone" stroke="#406944" strokeWidth={2} dot={{ r: 3 }} fill="url(#attendance-fill)" isAnimationActive={false} />
           </AreaChart></ResponsiveContainer>}
+          {current?.trend?.length > 0 && current.trend.every(day => day.present === 0) && (
+            <p role="status" className="pointer-events-none absolute inset-0 grid place-items-center text-center text-xs text-zinc-500">
+              <span className="bg-white px-2 py-1">No one was marked present in the last 7 days.</span>
+            </p>
+          )}
         </div>
       </section>}
       {(actions.length > 0 || canBank) && <section className={`${panel} p-4 sm:p-5`}>

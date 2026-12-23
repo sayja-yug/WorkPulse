@@ -69,7 +69,7 @@ class EmployeeService:
 
     @classmethod
     @transaction.atomic
-    def create_employee(cls, business, validated_data, created_by=None, base_salary=None, shift_id=None, send_invite=True):
+    def create_employee(cls, business, validated_data, created_by=None, base_salary=None, shift_id=None, send_invite=False):
         if not validated_data.get('employee_code'):
             validated_data['employee_code'] = cls.generate_employee_code(business)
 
@@ -81,6 +81,8 @@ class EmployeeService:
         # Link or create User account if email is provided and invitation requested
         email = validated_data.get('email')
         if email and send_invite and not validated_data.get('user'):
+            from apps.accounts.provisioning import require_owner
+            require_owner(created_by, business)
             from apps.accounts.models import User, Role, UserRole
             from apps.businesses.models import BusinessMembership
             from apps.accounts.services import PermissionService

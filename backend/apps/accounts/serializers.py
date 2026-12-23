@@ -52,29 +52,6 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'email', 'is_active', 'is_superuser', 'email_verified', 'phone_verified', 'date_joined', 'last_login', 'role', 'branch_id', 'branch_name', 'assigned_branch']
 
 
-class UserCreateSerializer(serializers.ModelSerializer):
-    """Serializer for user and business registration."""
-    password = serializers.CharField(write_only=True, min_length=8, validators=[validate_password])
-    password_confirm = serializers.CharField(write_only=True)
-    company_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    defer_business = serializers.BooleanField(write_only=True, required=False, default=False)
-
-    class Meta:
-        model = User
-        fields = ['email', 'phone', 'first_name', 'last_name', 'password', 'password_confirm', 'company_name', 'defer_business']
-
-    def validate(self, data):
-        if data['password'] != data['password_confirm']:
-            raise serializers.ValidationError({'password_confirm': 'Passwords do not match.'})
-        return data
-
-    def create(self, validated_data):
-        validated_data.pop('password_confirm')
-        validated_data.pop('company_name', None)
-        validated_data.pop('defer_business', None)
-        return User.objects.create_user(**validated_data)
-
-
 class UserUpdateSerializer(serializers.ModelSerializer):
     """Serializer for profile updates."""
 

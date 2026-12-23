@@ -122,7 +122,10 @@ class Employee(TenantModel):
             models.UniqueConstraint(
                 fields=['business', 'employee_code'],
                 name='unique_employee_code_per_business'
-            )
+            ),
+            models.UniqueConstraint(
+                fields=['business', 'user'], name='unique_employee_login_per_company'
+            ),
         ]
         indexes = [
             models.Index(fields=['business', 'status']),

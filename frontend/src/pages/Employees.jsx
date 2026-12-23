@@ -67,7 +67,6 @@ const INITIAL_FORM = () => ({
   bank_name: '',
   bank_account_number: '',
   bank_ifsc_code: '',
-  send_invite: false,
 });
 
 export const Employees = () => {
@@ -1919,22 +1918,7 @@ export const Employees = () => {
                   </div>
                 </div>
 
-                {hasPermission('role.assign') && <label className="flex items-center gap-2.5 p-2.5 bg-white rounded-lg cursor-pointer border border-zinc-200 hover:bg-zinc-50/80 transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={formData.send_invite}
-                    onChange={(e) => setFormData({ ...formData, send_invite: e.target.checked })}
-                    className="rounded accent-zinc-900 w-4 h-4 cursor-pointer"
-                  />
-                  <div>
-                    <span className="font-semibold text-zinc-900 text-xs block">
-                      Send Login Invitation &amp; Provision Employee Account
-                    </span>
-                    <span className="text-[10px] text-zinc-500 block">
-                      Sends credentials to the candidate email allowing them to clock in and access self-service.
-                    </span>
-                  </div>
-                </label>}
+                <p className="text-xs text-zinc-500">Saving this employee creates a personnel record. The company owner can link a login from Create account.</p>
               </div>
 
               {hasPermission('employee.view_bank') && (

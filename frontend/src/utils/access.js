@@ -14,7 +14,8 @@ const pagePermissions = {
   '/subscription': ['subscription.view'],
 };
 
-export function canOpenPage(path, { user, hasPermission, hasRole }) {
+export function canOpenPage(path, { user, business, hasPermission, hasRole }) {
+  if (path === '/create-account') return !!business?.is_owner && hasPermission('role.assign') && hasPermission('employee.create');
   if (user?.is_superuser) return true;
   if (path === '/platform/tenants') return hasRole(['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN']);
   if (path === '/platform/billing') return hasRole(['SUPER_ADMIN', 'BILLING_ADMIN']);

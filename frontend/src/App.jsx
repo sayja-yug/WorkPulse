@@ -25,6 +25,7 @@ const Cashbook = lazy(() => import('./pages/Cashbook').then((page) => ({ default
 const Organization = lazy(() => import('./pages/Organization').then((page) => ({ default: page.Organization })));
 const FieldManagement = lazy(() => import('./pages/FieldManagement').then((page) => ({ default: page.FieldManagement })));
 const Notifications = lazy(() => import('./pages/Notifications').then((page) => ({ default: page.Notifications })));
+const CreateAccount = lazy(() => import('./pages/CreateAccount'));
 const RolesPermissions = lazy(() => import('./pages/RolesPermissions').then((page) => ({ default: page.RolesPermissions })));
 const Subscription = lazy(() => import('./pages/Subscription').then((page) => ({ default: page.Subscription })));
 const Reports = lazy(() => import('./pages/Reports').then((page) => ({ default: page.Reports })));
@@ -226,6 +227,9 @@ export const App = () => {
               }
             />
             <Route path="notifications" element={<Notifications />} />
+            <Route path="create-account" element={
+              <RoleRoute moduleName="Create account"><CreateAccount /></RoleRoute>
+            } />
             <Route
               path="roles"
               element={

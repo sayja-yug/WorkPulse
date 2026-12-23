@@ -15,6 +15,7 @@ import {
   BarChart3,
   CreditCard,
   Settings,
+  UserPlus,
   Terminal,
   X,
   LogOut,
@@ -145,6 +146,11 @@ export const Sidebar = ({
       group: UI_LABELS.GROUP_SETTINGS,
       items: [
         {
+          name: 'Create account',
+          path: '/create-account',
+          icon: UserPlus,
+        },
+        {
           name: 'Roles & permissions',
           path: '/roles',
           icon: Users,
@@ -169,7 +175,7 @@ export const Sidebar = ({
   ];
 
   // Helper to check if item is permitted for active role
-  const isItemVisible = (item) => canOpenPage(item.path, { user, hasPermission, hasRole });
+  const isItemVisible = (item) => canOpenPage(item.path, { user, business, hasPermission, hasRole });
 
   // Filter sections and exclude empty headings
   const visibleSections = navSections

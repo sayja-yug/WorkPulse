@@ -27,45 +27,18 @@ from .serializers import (
     RoleListSerializer,
     RoleSerializer,
     SwitchBusinessSerializer,
-    UserCreateSerializer,
     UserRoleAssignSerializer,
     UserRoleSerializer,
     UserSerializer,
     UserUpdateSerializer,
 )
 from .services import AuthService, PermissionService
+from .provisioning import ActiveOwner, require_owner
 
 logger = logging.getLogger(__name__)
 
 
 # ─── Authentication Views ───────────────────────────────────────────────
-
-class RegisterView(generics.CreateAPIView):
-    """Register a new user account."""
-    serializer_class = UserCreateSerializer
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-        # Generate JWT tokens
-        refresh = RefreshToken.for_user(user)
-        return Response(
-            {
-                'success': True,
-                'data': {
-                    'user': UserSerializer(user).data,
-                    'tokens': {
-                        'access': str(refresh.access_token),
-                        'refresh': str(refresh),
-                    },
-                },
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
 
 class LoginView(TokenObtainPairView):
     """Login with email and password, returns JWT tokens."""
@@ -181,7 +154,9 @@ class ProfileView(views.APIView):
         from apps.businesses.models import Business
         companies = list(Business.objects.filter(
             memberships__user=user, memberships__is_active=True, is_active=True,
-        ).order_by('memberships__joined_at', 'pk').only('name', 'slug', 'city', 'currency'))
+        ).annotate(owner_member=models.F('memberships__is_owner')).order_by(
+            'memberships__joined_at', 'pk'
+        ).only('name', 'slug', 'city', 'currency'))
         requested_id = request.headers.get('X-Business-ID')
         active = next((company for company in companies if str(company.pk) == requested_id),
                       companies[0] if companies else None)
@@ -198,7 +173,7 @@ class ProfileView(views.APIView):
             'mobile_api_version': 1,
             'businesses': [
                 {'id': company.pk, 'name': company.name, 'slug': company.slug,
-                 'city': company.city, 'currency': company.currency}
+                 'city': company.city, 'currency': company.currency, 'is_owner': company.owner_member}
                 for company in companies
             ],
             'active_business_id': active.pk if active else None,
@@ -409,7 +384,7 @@ class MemberGrantsView(views.APIView):
 
 class UserRoleAssignView(views.APIView):
     """Assign a role to a user in the current business."""
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['role.assign']
 
     def post(self, request):
@@ -516,7 +491,7 @@ class UserPermissionsView(views.APIView):
 
 class InvitationCreateView(views.APIView):
     """Create and send a business invitation."""
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['employee.create', 'role.assign']
 
     def post(self, request):
@@ -633,6 +608,7 @@ class InvitationAcceptView(views.APIView):
             invitation.invited_by, invitation.business, ['role.assign', 'employee.create']
         ):
             raise PermissionDenied('The inviter no longer has permission to assign this role.')
+        require_owner(invitation.invited_by, invitation.business)
         validate_assignment(invitation.invited_by, invitation.business, invitation.role, invitation.branch_id)
 
         # Create or get user

@@ -108,17 +108,6 @@ export const AuthProvider = ({ children }) => {
     await fetchSession();
   };
 
-  const register = async (registerData) => {
-    const res = await api.post('/auth/register/', registerData);
-    const payload = res.data?.data || res.data;
-    const tokens = payload?.tokens || payload;
-    if (tokens?.access) {
-      localStorage.setItem('access_token', tokens.access);
-      localStorage.setItem('refresh_token', tokens.refresh);
-      await fetchSession();
-    }
-  };
-
   const logout = () => {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
@@ -201,7 +190,6 @@ export const AuthProvider = ({ children }) => {
         retrySession: fetchSession,
         needsBusinessSelection,
         login,
-        register,
         logout,
         selectBusiness,
         switchBusiness,

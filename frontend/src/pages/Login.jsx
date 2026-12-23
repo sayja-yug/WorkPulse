@@ -19,9 +19,6 @@ import {
 import arborisLogo from '../assets/arboris-logo.webp';
 
 export const Login = () => {
-  const [isRegistering, setIsRegistering] = useState(false);
-  const [regStep, setRegStep] = useState('account'); // 'account' | 'verify' | 'business' | 'done'
-
   // Companies list for dropdown
   const [companies, setCompanies] = useState([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
@@ -30,11 +27,6 @@ export const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [passwordConfirm, setPasswordConfirm] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [phone, setPhone] = useState('');
-
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [companyLoad, setCompanyLoad] = useState('loading');
@@ -91,42 +83,6 @@ export const Login = () => {
         err.response?.data?.detail ||
         err.response?.data?.message ||
         'Authentication failed. Verify credentials and selected organization.';
-      setError(serverErr);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleCreateAccount = async (e) => {
-    e.preventDefault();
-    setError('');
-
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters long.');
-      return;
-    }
-    if (password !== passwordConfirm) {
-      setError('Passwords do not match.');
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      await api.post('/auth/register/', {
-        email: email.trim().toLowerCase(),
-        password,
-        password_confirm: passwordConfirm,
-        first_name: firstName.trim(),
-        last_name: lastName.trim(),
-        phone: phone.trim(),
-      });
-      setRegStep('done');
-    } catch (err) {
-      const serverErr =
-        err.response?.data?.error?.message ||
-        err.response?.data?.email?.[0] ||
-        err.response?.data?.detail ||
-        'Registration failed. Please check your details.';
       setError(serverErr);
     } finally {
       setIsLoading(false);
@@ -210,41 +166,8 @@ export const Login = () => {
 
         {/* Right: Auth Forms */}
         <div className="p-6 sm:p-8 flex flex-col justify-center bg-white text-zinc-900 transition-colors max-h-[92vh] overflow-y-auto">
-          {/* Form Selector Tabs */}
-          <div className="flex items-center border-b border-zinc-200 mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegistering(false);
-                setError('');
-              }}
-              className={`flex-1 pb-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 flex items-center justify-center gap-1.5 cursor-pointer ${
-                !isRegistering
-                  ? 'border-zinc-950 text-zinc-950'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-600'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Sign In</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegistering(true);
-                setRegStep('account');
-                setError('');
-              }}
-              className={`flex-1 pb-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 flex items-center justify-center gap-1.5 cursor-pointer ${
-                isRegistering
-                  ? 'border-zinc-950 text-zinc-950'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-600'
-              }`}
-            >
-              <Briefcase className="w-3.5 h-3.5" />
-              <span>Create account</span>
-            </button>
-          </div>
-
+          <h1 className="text-xl font-bold">Sign in</h1>
+          <p className="text-xs text-zinc-600 mt-1 mb-5">Need an account? Ask your company owner to create one.</p>
           {error && (
             <div className="mb-4 p-3 rounded-lg bg-zinc-100 border border-zinc-300 text-zinc-900 text-xs font-semibold flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-zinc-900 shrink-0 mt-0.5" />
@@ -252,8 +175,6 @@ export const Login = () => {
             </div>
           )}
 
-          {!isRegistering ? (
-            /* Sign In: Employee & Owner Multi-Tenant Flow */
             <>
               <div className="mb-4">
                 <div className="flex items-center gap-1.5">
@@ -376,125 +297,9 @@ export const Login = () => {
                 </button>
               </form>
             </>
-          ) : regStep === 'account' ? (
-            /* Owner Registration Step 1 */
-            <>
-              <div className="mb-4">
-                <h2 className="text-xl font-bold text-zinc-950 tracking-tight">Create your account</h2>
-                <p className="mt-1 text-xs text-zinc-600">Your company owner can invite this account to a workspace.</p>
-              </div>
-
-              <form onSubmit={handleCreateAccount} className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-700 mb-1">First Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={firstName}
-                      onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="e.g. Vikram"
-                      className="w-full px-3 py-1.5 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-700 mb-1">Last Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      placeholder="e.g. Aditya"
-                      className="w-full px-3 py-1.5 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-700 mb-1">Work Email *</label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="owner@mycompany.com"
-                      className="w-full px-3 py-1.5 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-700 mb-1">Phone Number *</label>
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+91 98765 43210"
-                      className="w-full px-3 py-1.5 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-700 mb-1">Password *</label>
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min. 8 characters"
-                      className="w-full px-3 py-1.5 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-zinc-700 mb-1">Confirm Password *</label>
-                    <input
-                      type="password"
-                      required
-                      value={passwordConfirm}
-                      onChange={(e) => setPasswordConfirm(e.target.value)}
-                      placeholder="Re-type password"
-                      className="w-full px-3 py-1.5 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full mt-2 py-2.5 px-4 bg-zinc-950 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  <span>{isLoading ? 'Creating account...' : 'Create account'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-            </>
-          ) : (
-            /* Registration Done */
-            <div className="text-center space-y-4 py-4">
-              <div className="w-14 h-14 bg-zinc-100 text-zinc-950 rounded-full flex items-center justify-center mx-auto border border-zinc-300">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div>
-                <h2 className="text-xl font-bold text-zinc-950">Account created</h2>
-                <p className="text-xs text-zinc-500 mt-1">
-                  Contact your company owner for workspace access.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => { setIsRegistering(false); setRegStep('account'); }}
-                className="w-full py-2.5 px-4 bg-zinc-950 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <span>Sign in</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
 
           <p className="text-center text-[11px] text-zinc-400 mt-4">
-            Protected by Arboris Group Multi-Tenant Identity Engine
+            Only company owners can create staff accounts.
           </p>
         </div>
       </div>

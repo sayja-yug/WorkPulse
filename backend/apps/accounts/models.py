@@ -43,6 +43,9 @@ class User(AbstractBaseUser, PermissionsMixin, UUIDModel):
 
     class Meta:
         db_table = 'users'
+        constraints = [
+            models.UniqueConstraint(models.functions.Lower('email'), name='unique_login_email_ci'),
+        ]
         indexes = [
             models.Index(fields=['email']),
             models.Index(fields=['phone']),

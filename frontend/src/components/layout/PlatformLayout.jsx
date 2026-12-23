@@ -36,6 +36,7 @@ export const PlatformLayout = () => {
     },
     { name: 'Create company', path: '/select-business?create=1', icon: Building2, visible: user?.is_superuser },
     { name: 'Switch company', path: '/select-business', icon: Building2, visible: user?.is_superuser && !!business },
+    { name: 'Create account', path: '/create-account', icon: Building2, visible: !!business?.is_owner },
     { name: 'Company roles', path: '/roles', icon: ShieldAlert, visible: user?.is_superuser && !!business },
     {
       name: 'Plans & Billing',

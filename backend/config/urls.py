@@ -24,7 +24,7 @@ urlpatterns = [
     path('api/v1/health/', HealthCheckView.as_view(), name='health-check-v1'),
 
     # Direct auth fallback for requests without /api/v1 prefix
-    path('auth/', include('apps.accounts.urls')),
+    path('auth/', include('apps.accounts.urls', namespace='legacy_accounts')),
 
     # API v1
     path('api/v1/auth/', include('apps.accounts.urls')),

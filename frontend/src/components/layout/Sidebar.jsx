@@ -27,7 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS, ROLE_BADGE_COLORS } from '../../utils/constants';
 import { UI_LABELS } from '../../constants/labels';
 import { useNavigate } from 'react-router-dom';
-import arborisMark from '../../assets/arboris-mark.webp';
+import polarisMark from '../../assets/polaris-mark.webp?no-inline';
 
 export const Sidebar = ({
   isOpen = false,
@@ -197,12 +197,12 @@ export const Sidebar = ({
       <div className={`h-16 px-4 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950 shrink-0 ${isCollapsed ? 'lg:justify-center lg:px-2' : 'sm:px-5'}`}>
         <div className="flex items-center gap-3 min-w-0">
           <div className="brand-mark flex items-center justify-center shrink-0">
-            <img src={arborisMark} alt="Arboris Group" className="w-full h-full object-cover" />
+            <img src={polarisMark} alt={isCollapsed ? "Polaris Technologies" : ""} className="w-full h-full object-cover" />
           </div>
           {!isCollapsed && (
             <div className="min-w-0">
-              <h1 className="brand-wordmark text-white leading-none whitespace-nowrap">
-                Arboris Group
+              <h1 className="font-serif text-base text-white leading-tight tracking-tight">
+                Polaris Technologies
               </h1>
               <p className="text-[10px] text-zinc-400 font-medium tracking-wider uppercase mt-1 leading-none">
                 Enterprise HRMS

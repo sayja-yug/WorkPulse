@@ -1,5 +1,5 @@
 /**
- * Arboris Group Plain Language UI Labels & Terminology
+ * Polaris Technologies Plain Language UI Labels & Terminology
  * Single source of truth for all human-friendly labels, actions, and headings.
  */
 

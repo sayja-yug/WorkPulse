@@ -3,20 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import {
-  Shield,
   Lock,
   Mail,
   ArrowRight,
   Building,
-  CheckCircle2,
-  Building2,
   AlertCircle,
-  Briefcase,
-  Users,
   Eye,
   EyeOff,
 } from 'lucide-react';
-import arborisLogo from '../assets/arboris-logo.webp';
+import polarisLogo from '../assets/polaris-logo.webp';
+import polarisSmall from '../assets/polaris-small.webp';
 
 export const Login = () => {
   // Companies list for dropdown
@@ -97,77 +93,21 @@ export const Login = () => {
   return (
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-3 sm:p-6 relative select-none">
       <div className="max-w-4xl w-full grid md:grid-cols-2 bg-white rounded-2xl shadow-modal overflow-hidden border border-zinc-800 transition-colors">
-        {/* Left: Enterprise Workforce Branding */}
-        <div className="bg-[#163b2c] p-6 sm:p-8 text-white flex flex-col justify-between border-b md:border-b-0 md:border-r border-[#244d3c]">
-          <div>
-            <div className="mb-6 flex items-center gap-4">
-              <div className="bg-[#fbf7ee] rounded-xl p-2 border border-[#d7cbb2] shadow-md shrink-0">
-                <img
-                  src={arborisLogo}
-                  alt="Arboris Group"
-                  className="h-20 sm:h-24 w-auto object-contain rounded-lg"
-                />
-              </div>
-              <div>
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white" style={{ fontFamily: 'Georgia, Cambria, serif' }}>
-                  Arboris Group
-                </h2>
-                <p className="text-[10px] text-[#c7d7c0] font-semibold uppercase tracking-wider mt-1">
-                  Enterprise Workforce SaaS
-                </p>
-              </div>
-            </div>
-
-            <h3 className="text-xl sm:text-2xl font-bold mb-3 tracking-tight text-white leading-tight">
-              Modern Workforce, Attendance &amp; Payroll Management
-            </h3>
-            <p className="text-zinc-400 text-xs mb-6 leading-relaxed">
-              Enterprise multi-tenant platform with multi-site geofencing, Indian statutory payroll (PF/ESI/TDS), shift scheduling, and company isolation.
-            </p>
-
-            <div className="space-y-3 text-xs text-zinc-300">
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
-                <span>Employees sign in strictly into their registered company</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
-                <span>Sign up is reserved exclusively for Business Owners</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
-                <span>Multi-branch geofenced clock-in &amp; selfie attendance</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
-                <span>Strict tenant isolation with PostgreSQL database security</span>
-              </div>
-            </div>
-
-            {/* Registered Companies badge */}
-            <div className="mt-6 p-3 rounded-xl bg-zinc-900/90 border border-zinc-800">
-              <div className="flex items-center justify-between text-[11px] text-zinc-300">
-                <span className="flex items-center gap-1.5 font-semibold">
-                  <Building2 className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Registered Platform Tenants:</span>
-                </span>
-                <span className="font-bold text-white font-mono">{companies.length} Companies</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-6 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-400 mt-6 md:mt-0">
-            <span className="flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-white" /> PostgreSQL Multi-Tenant Protected
-            </span>
-            <span className="font-mono text-[10px] bg-zinc-900 px-2 py-0.5 rounded text-zinc-400">v1.0.0</span>
+        <div className="flex flex-col items-center justify-center gap-7 bg-[#fdf8ed] px-6 py-4 md:p-8">
+          <img src={polarisLogo} srcSet={polarisSmall + ' 360w, ' + polarisLogo + ' 640w'}
+            sizes="(min-width: 768px) 320px, 160px" width="640" height="498"
+            alt="Polaris Technologies, an Arboris Group company" fetchPriority="high"
+            className="h-auto w-40 md:w-full md:max-w-xs" />
+          <div className="hidden md:block text-center text-[#0c2348]">
+            <p className="font-serif text-2xl tracking-tight">Workforce &amp; payroll</p>
+            <p className="mt-2 text-sm leading-relaxed">Manage attendance, shifts and payroll in one workspace.</p>
           </div>
         </div>
 
         {/* Right: Auth Forms */}
-        <div className="p-6 sm:p-8 flex flex-col justify-center bg-white text-zinc-900 transition-colors max-h-[92vh] overflow-y-auto">
-          <h1 className="text-xl font-bold">Sign in</h1>
-          <p className="text-xs text-zinc-600 mt-1 mb-5">Need an account? Ask your company owner to create one.</p>
+        <div className="p-6 sm:p-8 flex flex-col justify-center bg-white text-zinc-900 transition-colors">
+          <h1 className="font-serif text-2xl sm:text-3xl text-zinc-950 tracking-tight">Sign in to your workspace</h1>
+          <p className="mt-2 mb-5 text-sm text-zinc-600">Choose your company and enter your work email and password.</p>
           {error && (
             <div className="mb-4 p-3 rounded-lg bg-zinc-100 border border-zinc-300 text-zinc-900 text-xs font-semibold flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-zinc-900 shrink-0 mt-0.5" />
@@ -175,132 +115,113 @@ export const Login = () => {
             </div>
           )}
 
-            <>
-              <div className="mb-4">
-                <div className="flex items-center gap-1.5">
-                  <span className="px-2 py-0.5 bg-zinc-100 text-zinc-800 border border-zinc-200 rounded text-[10px] font-bold uppercase tracking-wider">
-                    Portal Authentication
-                  </span>
-                </div>
-                <h2 className="text-xl font-bold text-zinc-950 tracking-tight mt-1">Sign In to Your Workspace</h2>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Select your company and enter your credentials to access your dashboard.
-                </p>
-              </div>
-
-              <form onSubmit={handleLoginSubmit} className="space-y-3.5">
-                {/* Company Dropdown Selection */}
-                <div>
-                  <label className="block text-xs font-bold text-zinc-800 uppercase tracking-wider mb-1.5">
-                    Company / Organization *
-                  </label>
-                  <div className="relative">
-                    <Building className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
-                    <select
-                      value={selectedCompanyId}
-                      onChange={(e) => {
-                        setSelectedCompanyId(e.target.value);
-                        setError('');
-                      }}
-                      required
-                      className="w-full pl-9 pr-3 py-2 border border-zinc-300 rounded-lg text-base sm:text-xs bg-white text-zinc-900 font-medium focus:ring-1 focus:ring-zinc-950 outline-none"
-                    >
-                      <option value="" disabled>
-                        -- Select Your Registered Company --
-                      </option>
-                      <optgroup label="Registered Businesses">
-                        {companies.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} {c.city ? `(${c.city})` : ''}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="Platform Administration">
-                        <option value="PLATFORM_ADMIN">
-                          Arboris Group Global (Platform / Super Admin)
-                        </option>
-                      </optgroup>
-                    </select>
-                  </div>
-                  {companyLoad === 'loading' && <p role="status" className="mt-1 text-xs text-zinc-600">Loading companies…</p>}
-                  {companyLoad === 'failed' && (
-                    <p role="alert" className="mt-1 text-xs text-zinc-700">
-                      Could not load companies.{' '}
-                      <button type="button" className="font-semibold underline" onClick={() => setCompanyAttempt((attempt) => attempt + 1)}>
-                        Try again
-                      </button>
-                    </p>
-                  )}
-                  <p className="text-[10px] text-zinc-500 mt-1">
-                    * Employees can only log into their registered organization.
-                  </p>
-                </div>
-
-                {/* Email Address */}
-                <div>
-                  <label className="block text-xs font-bold text-zinc-800 uppercase tracking-wider mb-1.5">
-                    Registered Work Email *
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@company.com"
-                      className="w-full pl-9 pr-3 py-2 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Password */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-bold text-zinc-800 uppercase tracking-wider">
-                      Password *
-                    </label>
-                  </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••••"
-                      className="w-full pl-9 pr-9 py-2 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-2.5 text-zinc-400 hover:text-zinc-600 cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full mt-2.5 py-2.5 px-4 bg-zinc-950 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            {/* Company Dropdown Selection */}
+            <div>
+              <label htmlFor="login-company" className="block text-xs font-bold text-zinc-800 uppercase tracking-wider mb-1.5">
+                Company / Organization *
+              </label>
+              <div className="relative">
+                <Building className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
+                <select id="login-company"
+                  value={selectedCompanyId}
+                  onChange={(e) => {
+                    setSelectedCompanyId(e.target.value);
+                    setError('');
+                  }}
+                  required
+                  className="w-full pl-9 pr-3 py-2 border border-zinc-300 rounded-lg text-base sm:text-xs bg-white text-zinc-900 font-medium focus:ring-1 focus:ring-zinc-950 outline-none"
                 >
-                  {isLoading ? (
-                    <span>Verifying Company &amp; Credentials...</span>
-                  ) : (
-                    <>
-                      <span>Sign In to {selectedCompanyName}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            </>
+                  <option value="" disabled>
+                    -- Select Your Registered Company --
+                  </option>
+                  <optgroup label="Registered Businesses">
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.city ? `(${c.city})` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Platform Administration">
+                    <option value="PLATFORM_ADMIN">
+                      Polaris Technologies (Platform Admin)
+                    </option>
+                  </optgroup>
+                </select>
+              </div>
+              {companyLoad === 'loading' && <p role="status" className="mt-1 text-xs text-zinc-600">Loading companies…</p>}
+              {companyLoad === 'failed' && (
+                <p role="alert" className="mt-1 text-xs text-zinc-700">
+                  Could not load companies.{' '}
+                  <button type="button" className="font-semibold underline" onClick={() => setCompanyAttempt((attempt) => attempt + 1)}>
+                    Try again
+                  </button>
+                </p>
+              )}
+            </div>
 
-          <p className="text-center text-[11px] text-zinc-400 mt-4">
-            Only company owners can create staff accounts.
-          </p>
+            {/* Email Address */}
+            <div>
+              <label htmlFor="login-email" className="block text-xs font-bold text-zinc-800 uppercase tracking-wider mb-1.5">
+                Registered Work Email *
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
+                <input
+                  id="login-email" type="email" autoComplete="username"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className="w-full pl-9 pr-3 py-2 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Password */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="login-password" className="block text-xs font-bold text-zinc-800 uppercase tracking-wider">
+                  Password *
+                </label>
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
+                <input
+                  id="login-password" autoComplete="current-password" type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full pl-9 pr-9 py-2 border border-zinc-300 bg-white text-zinc-900 rounded-lg text-base sm:text-xs focus:ring-1 focus:ring-zinc-950 outline-none"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 inset-y-0 flex items-center text-zinc-500 hover:text-zinc-600 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full mt-2.5 py-2.5 px-4 bg-zinc-950 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {isLoading ? (
+                <span>Verifying Company &amp; Credentials...</span>
+              ) : (
+                <>
+                  <span>Sign In to {selectedCompanyName}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+          <p className="text-center text-xs text-zinc-600 mt-5">Need an account? Ask your company owner to create one.</p>
         </div>
       </div>
     </div>

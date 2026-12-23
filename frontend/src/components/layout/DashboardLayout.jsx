@@ -22,7 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { canOpenPage } from '../../utils/access';
 import { ROLE_LABELS } from '../../utils/constants';
 import { Dropdown, DropdownItem, DropdownSeparator } from '../ui/Dropdown';
-import arborisMark from '../../assets/arboris-mark.webp';
+import polarisMark from '../../assets/polaris-mark.webp?no-inline';
 
 export const DashboardLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -155,11 +155,11 @@ export const DashboardLayout = () => {
               <Menu className="size-5" />
             </button>
             <img
-              src={arborisMark}
+              src={polarisMark}
               alt=""
               className="size-7 shrink-0 rounded-lg border border-[#d7cbb2] object-cover"
             />
-            <span className="truncate font-serif text-xs font-bold text-zinc-900">Arboris Group</span>
+            <span className="truncate font-serif text-xs font-bold text-zinc-900">Polaris<span className="hidden xs:inline"> Technologies</span></span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2 lg:gap-3">

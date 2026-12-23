@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { Building2, ArrowRight, Plus, LogOut, ShieldCheck } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button';
-import arborisMark from '../assets/arboris-mark.webp';
+import polarisMark from '../assets/polaris-mark.webp?no-inline';
 
 export const BusinessSelection = () => {
   const { user, businesses, selectBusiness, createBusiness, canCreateCompany, logout } = useAuth();
@@ -42,13 +42,13 @@ export const BusinessSelection = () => {
         <div className="bg-[#163b2c] px-5 sm:px-6 py-4 sm:py-5 text-white flex items-center justify-between border-b border-[#244d3c]">
           <div className="flex items-center gap-3">
             <img
-              src={arborisMark}
-              alt="Arboris Group"
+              src={polarisMark}
+              alt="Polaris Technologies"
               className="w-9 h-9 rounded-xl object-cover border border-[#d7cbb2] shadow-xs shrink-0"
             />
             <div>
               <h2 className="text-base font-bold tracking-tight text-white leading-tight">Select Business Organization</h2>
-              <p className="text-xs text-[#c7d7c0] mt-0.5">Arboris Group • Signed in as {user?.email}</p>
+              <p className="text-xs text-[#c7d7c0] mt-0.5">Polaris Technologies • Signed in as {user?.email}</p>
             </div>
           </div>
           <button

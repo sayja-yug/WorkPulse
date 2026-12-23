@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { ROLE_LABELS } from '../../utils/constants';
-import arborisMark from '../../assets/arboris-mark.webp';
+import polarisMark from '../../assets/polaris-mark.webp?no-inline';
 
 export const PlatformLayout = () => {
   const { user, activeRole, logout, business } = useAuth();
@@ -72,11 +72,11 @@ export const PlatformLayout = () => {
         <div className="h-16 px-5 flex items-center justify-between border-b border-zinc-800 bg-zinc-950 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-[#fbf7ee] border border-[#d7cbb2] overflow-hidden flex items-center justify-center shadow-xs shrink-0">
-              <img src={arborisMark} alt="Arboris Group" className="w-full h-full object-cover" />
+              <img src={polarisMark} alt="" className="w-full h-full object-cover" />
             </div>
             <div>
               <h1 className="text-sm font-bold text-white tracking-tight leading-none" style={{ fontFamily: 'Georgia, Cambria, serif' }}>
-                Arboris Group
+                Polaris Technologies
               </h1>
               <p className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider mt-1">Platform Admin</p>
             </div>

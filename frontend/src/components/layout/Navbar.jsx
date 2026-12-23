@@ -291,7 +291,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
 
               {/* Dropdown Footer */}
               <div className="p-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span className="text-[10px] font-medium text-slate-400">Arboris Group Notification Hub</span>
+                <span className="text-[10px] font-medium text-slate-400">Polaris Technologies Notification Hub</span>
                 <button
                   type="button"
                   onClick={() => setShowNotifications(false)}

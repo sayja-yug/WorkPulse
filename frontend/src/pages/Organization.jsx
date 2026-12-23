@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import polarisMark from '../assets/polaris-mark.webp?no-inline';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -382,7 +383,9 @@ export const Organization = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5">
           <div className="flex items-start sm:items-center gap-4 min-w-0">
             <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-zinc-950 text-white flex items-center justify-center font-black text-2xl shadow-sm shrink-0">
-              {currentBizName ? currentBizName[0].toUpperCase() : 'C'}
+              {bizDetail?.settings?.logo_key === 'polaris' ? (
+                <img src={polarisMark} alt="" width="64" height="64" className="h-full w-full rounded-2xl object-cover" />
+              ) : currentBizName[0].toUpperCase()}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">

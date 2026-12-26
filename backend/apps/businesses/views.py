@@ -86,6 +86,20 @@ class BusinessViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         return Response({'success': True, 'data': BusinessSerializer(instance).data})
 
+    @action(detail=True, methods=['patch'], url_path='employee-prefix')
+    @transaction.atomic
+    def employee_prefix(self, request, pk=None):
+        business = self.get_object()
+        if not PermissionService.has_permissions(request.user, business, ['business.update']):
+            raise PermissionDenied('Company settings require the business update permission.')
+        prefix = request.data.get('prefix')
+        if not isinstance(prefix, str) or not (prefix.isascii() and prefix.isalnum() and len(prefix) <= 12):
+            return Response({'detail': 'Use 1–12 letters or digits.'}, status=400)
+        business = Business.objects.select_for_update().get(pk=business.pk)
+        business.settings = {**(business.settings or {}), 'employee_code_prefix': prefix.upper()}
+        business.save(update_fields=['settings'])
+        return Response({'prefix': prefix.upper()})
+
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
         instance = self.get_object()

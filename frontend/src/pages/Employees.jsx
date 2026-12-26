@@ -1,3 +1,5 @@
+import { Settings } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { OnboardingProgress } from '../components/employees/OnboardingProgress';
 import { ShiftSelect } from '../components/employees/ShiftSelect';
 import React, { useState, useEffect, useRef } from 'react';
@@ -77,6 +79,18 @@ export const Employees = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  const { business } = useAuth();
+  const [openSettings, setOpenSettings] = useState(false);
+  const [columns, setColumns] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [prefix, setPrefix] = useState('');
+  const toggle = (list, id) => list.includes(id) ? list.filter(v => v !== id) : [...list, id];
+  const savePrefix = async () => {
+    try {
+      await api.patch('/businesses/' + business.id + '/employee-prefix/', { prefix });
+      toast.success('Saved prefix for new employee IDs.');
+    } catch { toast.error('Could not save the prefix.'); }
+  };
   const [employees, setEmployees] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -189,6 +203,8 @@ export const Employees = () => {
   const getInactivity = (emp) => calculateEmployeeInactivity(emp, attendanceRecords);
 
   const displayedEmployees = employees.filter(emp => !managerOnlyFilter || emp.is_branch_manager);
+  useEffect(() => { setSelected([]); }, [employees, managerOnlyFilter]);
+  const chosen = displayedEmployees.filter(e => selected.includes(e.id));
 
   const inactiveEmployees = employees.filter(
     (emp) => getInactivity(emp).isInactive && emp.status !== 'TERMINATED' && emp.status !== 'RESIGNED'
@@ -314,6 +330,7 @@ export const Employees = () => {
   const openEditModal = (emp) => {
     setEditModalEmp(emp);
     setEditFormData({
+      employee_code: emp.employee_code,
       first_name: emp.first_name || '',
       last_name: emp.last_name || '',
       email: emp.email || '',
@@ -398,9 +415,9 @@ export const Employees = () => {
   };
 
   // Fallback CSV Export
-  const handleExportCsv = () => {
+  const handleExportCsv = (records = employees) => {
     const headers = ['Employee ID', 'First Name', 'Last Name', 'Email', 'Phone', 'Branch', 'Department', 'Joining Date', 'Status'];
-    const rows = employees.map((e) => [
+    const rows = records.map((e) => [
       e.employee_code || '',
       e.first_name || '',
       e.last_name || '',
@@ -411,7 +428,7 @@ export const Employees = () => {
       e.joining_date || '',
       e.status || '',
     ]);
-    const csv = [headers, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = [headers, ...rows].map((r) => r.map((v) => `"${String(v).replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -471,7 +488,7 @@ export const Employees = () => {
   return (
     <div className="space-y-6">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-700 bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200">
@@ -487,12 +504,13 @@ export const Employees = () => {
               </span>
             )}
           </h2>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Search, filter, view contact details, import/export, and manage organizational directory
-          </p>
         </div>
-
-        {/* Top Actions: Import Excel, Export Excel, Branch Managers, Add Employee */}
+        <button type="button" title="Directory settings" aria-label="Directory settings" aria-expanded={openSettings}
+          className="rounded-xl border bg-white p-2.5 shadow-sm hover:bg-zinc-100" onClick={() => setOpenSettings(!openSettings)}>
+          <Settings size={19} />
+        </button>
+      </div>
+      {openSettings && <section className="space-y-4 bg-white border rounded-xl p-4 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {/* Branch Managers quick filter toggle */}
           <button
@@ -554,7 +572,26 @@ export const Employees = () => {
             whatHappensNext="Employees added here can clock in for work and appear automatically on payroll."
           />
         </div>
-      </div>
+        <div className="flex flex-wrap gap-4 border-t pt-4">
+          <strong>Show details</strong>
+          {['Branch','Department','Phone','Joining Date','Status','Actions'].map((name,i) =>
+            <label key={name} className="flex items-center gap-2">
+              <input type="checkbox" checked={columns.includes(i)} onChange={() => setColumns(toggle(columns,i))} />{name}
+            </label>)}
+        </div>
+        {hasPermission('business.update') && <div className="flex flex-wrap items-center gap-3">
+          <label>Company ID prefix for new hires
+            <input className="ml-2 border rounded p-2 w-28" placeholder="e.g. WP" value={prefix} maxLength={12}
+              onChange={e => setPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,''))} />
+          </label>
+          <button className="rounded bg-zinc-900 text-white px-3 py-2 disabled:opacity-40" disabled={!prefix} onClick={savePrefix}>Save prefix</button>
+        </div>}
+      </section>}
+      {chosen.length > 0 && <div className="flex flex-wrap items-center gap-4 rounded-xl bg-emerald-50 p-3 text-xs">
+        <strong>{chosen.length} selected on this page</strong>
+        <button className="underline" onClick={() => handleExportCsv(chosen)}>Export selected CSV</button>
+        <button onClick={() => setSelected([])}>Clear</button>
+      </div>}
 
       {/* Search & 4 Core Filters */}
       <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs space-y-3">
@@ -800,33 +837,36 @@ export const Employees = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-xs border-collapse">
+            <table className="w-full  text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-zinc-100/70  border-b border-zinc-200  text-zinc-600  font-semibold uppercase text-[11px] tracking-wider">
-                  <th className="py-3 px-4">Employee ID</th>
+                  <th className="pl-3 w-8"><input aria-label="Select all on page" type="checkbox" checked={chosen.length === displayedEmployees.length} onChange={e => setSelected(e.target.checked ? displayedEmployees.map(emp => emp.id) : [])} /></th>
                   <th className="py-3 px-4">Name</th>
+                  {columns.includes(0) && (
                   <th className="py-3 px-4">Branch</th>
+                  )}
+                  {columns.includes(1) && (
                   <th className="py-3 px-4">Department</th>
+                  )}
+                  {columns.includes(2) && (
                   <th className="py-3 px-4">Phone</th>
+                  )}
+                  {columns.includes(3) && (
                   <th className="py-3 px-4">Joining Date</th>
+                  )}
+                  {columns.includes(4) && (
                   <th className="py-3 px-4">Status</th>
+                  )}
+                  {columns.includes(5) && (
                   <th className="py-3 px-4 text-right">Actions</th>
+                  )}
+                  <th className="py-3 px-4 text-right">Employee ID</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 ">
                 {displayedEmployees.map((emp) => (
                   <tr key={emp.id} className="hover:bg-zinc-50  transition-colors">
-                    {/* 1. Employee ID: Click to open profile */}
-                    <td className="py-3 px-4">
-                      <Link
-                        to={`/employees/${emp.id}`}
-                        className="font-mono text-zinc-900  hover:underline font-bold text-xs"
-                        title="Click to open employee profile"
-                      >
-                        {emp.employee_code || '-'}
-                      </Link>
-                    </td>
-
+                    <td className="pl-3"><input type="checkbox" aria-label={'Select '+emp.full_name} checked={selected.includes(emp.id)} onChange={() => setSelected(toggle(selected, emp.id))} /></td>
                     {/* 2. Name: Click to open profile */}
                     <td className="py-3 px-4">
                       <Link
@@ -834,35 +874,21 @@ export const Employees = () => {
                         className="flex items-center gap-2.5 group"
                         title="Click to open employee profile"
                       >
-                        <div className="w-8 h-8 rounded-full bg-zinc-900 text-white   flex items-center justify-center font-bold text-xs uppercase flex-shrink-0 group-hover:opacity-80 transition-opacity">
+                        <div className="relative w-8 h-8 rounded-full bg-zinc-900 text-white   flex items-center justify-center font-bold text-xs uppercase flex-shrink-0 group-hover:opacity-80 transition-opacity">
+                          {emp.avatar && <img key={emp.avatar} src={emp.avatar} alt="" className="absolute inset-0 w-full h-full rounded-full object-cover" onError={e => { e.currentTarget.style.display = 'none'; }} />}
                           {emp.first_name?.[0] || 'E'}
                           {emp.last_name?.[0] || ''}
                         </div>
                         <div>
-                          <p className="font-semibold text-zinc-900 group-hover:underline leading-tight">
+                          <p className="font-semibold text-zinc-900 group-hover:underline leading-tight [overflow-wrap:anywhere]">
                             {emp.first_name} {emp.last_name}
                           </p>
-                          {emp.deactivated_on && (
-                            <p className="text-[11px] text-zinc-600 mt-1">
-                              Deactivated {formatDate(emp.deactivated_on)} by {emp.deactivated_by_name}
-                            </p>
-                          )}
-                          <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                            <span className="text-[11px] text-zinc-500">{emp.designation_name || 'Staff'}</span>
-                            {emp.is_branch_manager && (
-                              <span
-                                className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-zinc-900 text-white tracking-wide"
-                                title={`Branch Manager for ${emp.managed_branch_name || emp.branch_name}`}
-                              >
-                                Branch Manager
-                              </span>
-                            )}
-                          </div>
                         </div>
                       </Link>
                     </td>
 
                     {/* 3. Branch: Click to filter by branch */}
+                  {columns.includes(0) && (
                     <td className="py-3 px-4">
                       <button
                         type="button"
@@ -885,8 +911,10 @@ export const Employees = () => {
                         <Filter className="w-2.5 h-2.5 opacity-0 group-hover:opacity-100 text-zinc-500 transition-opacity" />
                       </button>
                     </td>
+                  )}
 
                     {/* 4. Department: Click to filter */}
+                  {columns.includes(1) && (
                     <td className="py-3 px-4">
                       <button
                         type="button"
@@ -909,8 +937,10 @@ export const Employees = () => {
                         <Filter className="w-2.5 h-2.5 opacity-0 group-hover:opacity-100 text-zinc-500 transition-opacity" />
                       </button>
                     </td>
+                  )}
 
                     {/* 5. Phone: View contact */}
+                  {columns.includes(2) && (
                     <td className="py-3 px-4">
                       <button
                         type="button"
@@ -931,8 +961,10 @@ export const Employees = () => {
                         </div>
                       </button>
                     </td>
+                  )}
 
                     {/* 6. Joining Date: View details */}
+                  {columns.includes(3) && (
                     <td className="py-3 px-4 text-zinc-600 ">
                       <Link
                         to={`/employees/${emp.id}`}
@@ -942,8 +974,10 @@ export const Employees = () => {
                         {formatDate(emp.joining_date)}
                       </Link>
                     </td>
+                  )}
 
                     {/* 7. Status: Enterprise 3-Day Inactivity Indicator */}
+                  {columns.includes(4) && (
                     <td className="py-3 px-4">
                       {(() => {
                         const inact = getInactivity(emp);
@@ -981,8 +1015,10 @@ export const Employees = () => {
                         );
                       })()}
                     </td>
+                  )}
 
                     {/* 8. Actions: View / Edit / More */}
+                  {columns.includes(5) && (
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         {/* View Action */}
@@ -1087,6 +1123,16 @@ export const Employees = () => {
                           )}
                         </div>
                       </div>
+                    </td>
+                  )}
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <Link
+                        to={`/employees/${emp.id}`}
+                        className="font-mono text-zinc-900  hover:underline font-bold text-xs"
+                        title="Click to open employee profile"
+                      >
+                        {emp.employee_code || '-'}
+                      </Link>
                     </td>
                   </tr>
                 ))}
@@ -1276,6 +1322,10 @@ export const Employees = () => {
       >
         <form onSubmit={handleUpdateEmployee} className="space-y-4 text-xs">
           <div className="grid grid-cols-2 gap-3">
+            <label className="block text-[11px] font-semibold">Employee ID
+              <input className="mt-1 block w-full rounded-lg border p-2" maxLength={50} required
+                value={editFormData.employee_code || ''} onChange={e => setEditFormData({ ...editFormData, employee_code: e.target.value })} />
+            </label>
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">First Name *</label>
               <input
@@ -1595,6 +1645,10 @@ export const Employees = () => {
                   <span>1. Personal &amp; Demographics</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-[11px] font-semibold">Employee ID
+              <input className="mt-1 block w-full rounded-lg border p-2" maxLength={50} placeholder="Automatic company ID"
+                value={formData.employee_code || ''} onChange={e => setFormData({ ...formData, employee_code: e.target.value })} />
+            </label>
                   <div>
                     <label className="block text-[11px] font-semibold text-zinc-700 mb-1">First Name *</label>
                     <input

@@ -61,7 +61,9 @@ class EmployeeService:
     @staticmethod
     def generate_employee_code(business):
         """Generates unique sequential employee code, e.g. WP-0001."""
-        prefix = 'WP'
+        prefix = (business.settings or {}).get('employee_code_prefix', 'WP')
+        if not isinstance(prefix, str) or not (prefix.isascii() and prefix.isalnum() and len(prefix) <= 12):
+            prefix = 'WP'
         num = Employee.objects.filter(business=business).count() + 1
         while Employee.objects.filter(business=business, employee_code=f'{prefix}-{num:04d}').exists():
             num += 1

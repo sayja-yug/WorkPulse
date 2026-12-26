@@ -20,6 +20,15 @@ class EmployeeSerializer(serializers.ModelSerializer):
         attrs = super().validate(attrs)
         request = self.context['request']
         business = request.business
+        if 'employee_code' in attrs:
+            code = attrs['employee_code']
+            if self.instance and not code:
+                raise serializers.ValidationError({'employee_code': 'Enter an employee ID.'})
+            matches = Employee.objects.filter(business=business, employee_code__iexact=code)
+            if self.instance:
+                matches = matches.exclude(pk=self.instance.pk)
+            if code and matches.exists():
+                raise serializers.ValidationError({'employee_code': 'This ID is already used in this company.'})
         for field in ('branch', 'department', 'designation', 'reporting_manager'):
             obj = attrs.get(field)
             if obj and obj.business_id != business.id:
@@ -146,6 +155,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
 
 class EmployeeListSerializer(serializers.ModelSerializer):
+    avatar = serializers.ImageField(source='user.avatar', read_only=True, allow_null=True)
     full_name = serializers.ReadOnlyField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     department_name = serializers.CharField(source='department.name', read_only=True)
@@ -256,7 +266,7 @@ class EmployeeListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Employee
         fields = [
-            'id', 'employee_code', 'first_name', 'last_name', 'full_name',
+            'id', 'avatar', 'employee_code', 'first_name', 'last_name', 'full_name',
             'email', 'phone', 'branch', 'branch_name', 'department', 'department_name',
             'designation', 'designation_name', 'employment_type', 'salary_type', 'base_salary',
             'status', 'duty_status', 'is_punched_in', 'check_in_time',

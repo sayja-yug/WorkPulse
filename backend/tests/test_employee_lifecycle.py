@@ -63,3 +63,34 @@ def test_edit_deactivate_and_retain_employment_history():
     employee.refresh_from_db()
     assert employee.status == 'ACTIVE' and employee.deactivated_on is None
     assert employee.history.count() == 2
+
+
+
+@pytest.mark.django_db
+def test_directory_prefix_and_editable_code():
+    from apps.employees.services import EmployeeService
+
+    company = Business.objects.create(name='Directory', settings={'keep': True})
+    owner = User.objects.create_user(email='directory@example.test', first_name='Directory')
+    grants = ['employee.view', 'employee.update', 'business.update']
+    for code in grants:
+        Permission.objects.get_or_create(code=code, defaults={'name': code, 'module': 'employees'})
+    BusinessMembership.objects.create(business=company, user=owner, is_owner=True, granted_permissions=grants)
+    role, _ = Role.objects.get_or_create(code='BUSINESS_OWNER', is_system=True, defaults={'name': 'Owner'})
+    UserRole.objects.create(business=company, user=owner, role=role)
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    client.credentials(HTTP_X_BUSINESS_ID=str(company.pk))
+    url = f'/api/v1/businesses/{company.pk}/employee-prefix/'
+    assert client.patch(url, {'prefix': 'A B'}, format='json').status_code == 400
+    assert client.patch(url, {'prefix': 'abc'}, format='json').status_code == 200
+    company.refresh_from_db()
+    assert company.settings['keep']
+    assert EmployeeService.generate_employee_code(company) == 'ABC-0001'
+    staff = Employee.objects.create(business=company, first_name='Staff', employee_code='WP-0001', joining_date=date.today())
+    Employee.objects.create(business=company, first_name='Other', employee_code='ABC-0002', joining_date=date.today())
+    url = f'/api/v1/employees/{staff.pk}/'
+    assert client.patch(url, {'employee_code': 'abc-0002'}, format='json').status_code == 400
+    assert client.patch(url, {'employee_code': 'ABC-0001'}, format='json').status_code == 200
+    staff.refresh_from_db()
+    assert staff.employee_code == 'ABC-0001'

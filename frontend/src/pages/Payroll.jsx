@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { HourlyStatements } from '../components/employees/HourlyStatements';
 import api from '../api/client';
 import { usePermissions } from '../hooks/usePermissions';
 import { useAuth } from '../context/AuthContext';
@@ -21,7 +22,6 @@ import {
   FileSpreadsheet,
   AlertCircle,
   Clock,
-  ArrowRight,
   Settings,
   Check,
   Zap,
@@ -51,7 +51,6 @@ import { Modal } from '../components/ui/Modal';
 import { Loader } from '../components/ui/Loader';
 import { formatINR, formatDate } from '../utils/formatters';
 import { HelpButton } from '../components/ui/HelpButton';
-import { UI_LABELS } from '../constants/labels';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -59,8 +58,9 @@ const MONTH_NAMES = [
 ];
 
 export const Payroll = () => {
-  const { isEmployee, isAuditor, canManagePayroll, canApprovePayroll, hasPermission, user } = usePermissions();
+  const { isAuditor, canManagePayroll, canApprovePayroll, hasPermission, user } = usePermissions();
   const { business } = useAuth();
+  const isEmployee = !hasPermission('payroll.view');
   const { toast, confirm } = useNotification();
 
   const [runs, setRuns] = useState([]);
@@ -70,7 +70,7 @@ export const Payroll = () => {
 
   // Modals
   const [showProcessModal, setShowProcessModal] = useState(false);
-  const [wizardStep, setWizardStep] = useState(1);
+  const [statementVersion, refreshStatements] = useState(0);
   const [disburseRun, setDisburseRun] = useState(null);
   const [viewPayslip, setViewPayslip] = useState(null);
   const [breakdownModalPayslip, setBreakdownModalPayslip] = useState(null);
@@ -92,12 +92,7 @@ export const Payroll = () => {
       c.component_name?.toLowerCase().includes('ot')
     );
     const overtimeHours = Number(p.overtime_hours || otComp?.calculation_details?.overtime_hours || 0);
-    let overtimePay = otComp ? Number(otComp.amount) : 0;
-    if (!otComp && overtimeHours > 0) {
-      const gross = Number(p.gross_salary || 55000);
-      const hourly = (gross / 30) / 8;
-      overtimePay = Math.round(overtimeHours * hourly * 1.5 * 100) / 100;
-    }
+    const overtimePay = Number(otComp?.amount || 0);
 
     // Shortfall Cut
     const shortfallComp = deductions.find(c =>
@@ -127,19 +122,14 @@ export const Payroll = () => {
     const totalDed = Number(p.total_deductions || 0);
     const gross = Number(p.gross_salary || 0);
     const estimatedBasic = Math.max(0, gross - overtimePay);
-    let pfAmount = pfComp ? Number(pfComp.amount) : Math.round(estimatedBasic * 0.12 * 100) / 100;
+    const pfAmount = Number(pfComp?.amount || 0);
 
     // Tax / TDS
     const taxComp = deductions.find(c =>
       c.component_name?.toLowerCase().includes('tax') ||
       c.component_name?.toLowerCase().includes('tds')
     );
-    let taxAmount = taxComp ? Number(taxComp.amount) : Math.round(estimatedBasic * 0.05 * 100) / 100;
-
-    // If components were not present, deduce shortfall from remaining deductions
-    if (components.length === 0 && totalDed > (pfAmount + taxAmount)) {
-      shortfallAmount = Math.round((totalDed - (pfAmount + taxAmount)) * 100) / 100;
-    }
+    const taxAmount = Number(taxComp?.amount || 0);
 
     const basicSalary = estimatedBasic;
 
@@ -230,7 +220,7 @@ export const Payroll = () => {
 
   useEffect(() => {
     fetchData();
-  }, [isEmployee]);
+  }, [isEmployee, business?.id]);
 
   // Step 1 & 2: Process & Generate New Monthly Payroll Cycle
   const handleInitiatePayroll = async (e) => {
@@ -256,6 +246,7 @@ export const Payroll = () => {
       }
 
       setShowProcessModal(false);
+      setActiveTab('runs');
       await fetchData();
       toast.success(`Payroll cycle for ${monthName} ${selectedYear} computed with company rules!`);
     } catch (err) {
@@ -290,6 +281,8 @@ export const Payroll = () => {
 
     try {
       await api.post(`/payroll/runs/${id}/approve/`);
+      refreshStatements(v => v + 1);
+      setActiveTab('payslips');
       toast.success('Payroll approved! Official payslips generated for all staff.');
       fetchData();
     } catch (err) {
@@ -331,6 +324,7 @@ export const Payroll = () => {
       if (res.data?.data) {
         setPolicy(res.data.data);
       }
+      refreshStatements(v => v + 1);
       toast.success('Company payroll, work hour & overtime rules saved successfully!');
       setPolicySuccessMsg('Company rules saved! Future and recalculated payroll runs will strictly apply these thresholds.');
       setTimeout(() => setPolicySuccessMsg(''), 6000);
@@ -429,8 +423,8 @@ export const Payroll = () => {
             <HelpButton
               title="Payroll Guide"
               whereAmI="Your monthly payroll processing and payslip center."
-              whatCanIDo="Run payroll in 5 simple steps, review salary calculations, and generate official employee payslips."
-              whatHappensNext="Once approved and paid, payslips become available immediately for employees to view."
+              whatCanIDo="Calculate a draft, review the totals and approve the run to issue official payslips."
+              whatHappensNext="Employees can view official payslips after approval. Payment is a separate step."
             />
           </div>
         </div>
@@ -443,7 +437,7 @@ export const Payroll = () => {
               <span className="text-sm font-black text-zinc-950 mt-0.5 block">{runs.length} Cycles</span>
             </div>
             <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
-              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Generated Statements</span>
+              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Official payslips</span>
               <span className="text-sm font-black text-zinc-950 mt-0.5 block">{payslips.length} Payslips</span>
             </div>
             <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
@@ -461,6 +455,18 @@ export const Payroll = () => {
           </div>
         )}
       </div>
+
+      {(isEmployee || activeTab !== 'rules') && (
+        <HourlyStatements key={business?.id} company={business?.name} own={isEmployee}
+          refresh={statementVersion}
+          onProcess={!isEmployee && canManagePayroll ? period => {
+            const [year, month] = period.split('-').map(Number);
+            setSelectedYear(year);
+            setSelectedMonth(month - 1);
+            setShowProcessModal(true);
+          } : null}
+        />
+      )}
 
       {/* 2. Structured Tab Bar */}
       {!isEmployee && (
@@ -493,7 +499,7 @@ export const Payroll = () => {
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>Generated Payslips</span>
+            <span>Issued Payslips</span>
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               activeTab === 'payslips' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-600'
             }`}>
@@ -544,8 +550,8 @@ export const Payroll = () => {
             ) : runs.length === 0 ? (
               <div className="p-12 text-center text-zinc-500 text-xs space-y-3">
                 <Banknote className="w-8 h-8 text-zinc-300 mx-auto" />
-                <p className="font-semibold text-zinc-700">No payroll cycles created yet.</p>
-                <p className="text-zinc-400">Click &ldquo;Process Monthly Payroll&rdquo; to calculate and generate this month&apos;s salaries based on your company rules.</p>
+                <p className="font-semibold text-zinc-700">No payroll runs created yet.</p>
+                <p className="text-zinc-400">Select a month to calculate payroll. Approve the reviewed run to issue official payslips.</p>
                 <Button
                   variant="primary"
                   size="sm"
@@ -585,7 +591,7 @@ export const Payroll = () => {
                               {r.period_start || r.start_date} to {r.period_end || r.end_date}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-zinc-600 font-medium">{r.total_working_days || 30} days</td>
+                          <td className="py-3.5 px-4 text-zinc-600 font-medium">{r.total_working_days || (Date.parse(r.period_end) - Date.parse(r.period_start)) / 86400000 + 1} days</td>
                           <td className="py-3.5 px-4 font-medium text-zinc-900">{formatINR(r.total_gross || r.gross_total || 0)}</td>
                           <td className="py-3.5 px-4 text-zinc-600 font-medium">-{formatINR(r.total_deductions || 0)}</td>
                           <td className="py-3.5 px-4 font-black text-zinc-950">{formatINR(r.total_net || r.net_total || 0)}</td>
@@ -956,7 +962,7 @@ export const Payroll = () => {
           ) : payslips.length === 0 ? (
             <div className="p-12 text-center text-zinc-500 text-xs space-y-2">
               <FileText className="w-8 h-8 text-zinc-300 mx-auto" />
-              <p className="font-semibold text-zinc-700">No payslips found in the active billing cycles.</p>
+              <p className="font-semibold text-zinc-700">No official payslips issued yet.</p>
               <p className="text-zinc-400">
                 {isEmployee
                   ? 'Your company administrators have not yet locked or released this periodâ€™s payslips.'
@@ -996,7 +1002,7 @@ export const Payroll = () => {
                           </td>
                         )}
                         <td className="py-3.5 px-4 font-medium text-zinc-900">
-                          <span>{formatINR(p.gross_salary || 55000)}</span>
+                          <span>{formatINR(p.gross_salary)}</span>
                         </td>
                         <td className="py-3.5 px-4 font-medium">
                           {b.overtimeHours > 0 ? (
@@ -1016,7 +1022,7 @@ export const Payroll = () => {
                         <td className="py-3.5 px-4">
                           <div className="space-y-1">
                             <span className="font-bold text-zinc-950 text-xs">
-                              -{formatINR(p.total_deductions || 5200)}
+                              -{formatINR(p.total_deductions)}
                             </span>
                             <div className="flex flex-wrap gap-1 max-w-[280px]">
                               {b.shortfallAmount > 0 && (
@@ -1041,7 +1047,7 @@ export const Payroll = () => {
                           </div>
                         </td>
                         <td className="py-3.5 px-4 font-black text-zinc-950 text-sm">
-                          {formatINR(p.net_salary || 49800)}
+                          {formatINR(p.net_salary)}
                         </td>
                         <td className="py-3.5 px-4">
                           <Badge variant="default">ISSUED</Badge>
@@ -1066,305 +1072,22 @@ export const Payroll = () => {
         </Card>
       )}
 
-      {/* MODAL 1: Process Monthly Payroll Modal (Step-by-Step Flow with Progress Bar) */}
-      <Modal
-        isOpen={showProcessModal}
-        onClose={() => {
-          setShowProcessModal(false);
-          setWizardStep(1);
-        }}
-        title="Process Monthly Payroll"
-        maxWidth="max-w-xl"
-      >
-        <div className="space-y-4 text-xs">
-          {/* Progress Bar (5 Steps) */}
-          <div className="space-y-2">
-            <div className="grid grid-cols-5 text-center text-[10px] sm:text-[11px] font-bold text-zinc-500">
-              <span className={wizardStep === 1 ? 'text-zinc-950 font-black' : ''}>1. Attendance</span>
-              <span className={wizardStep === 2 ? 'text-zinc-950 font-black' : ''}>2. Leaves</span>
-              <span className={wizardStep === 3 ? 'text-zinc-950 font-black' : ''}>3. Salary Formula</span>
-              <span className={wizardStep === 4 ? 'text-zinc-950 font-black' : ''}>4. Approve</span>
-              <span className={wizardStep === 5 ? 'text-zinc-950 font-black' : ''}>5. Pay</span>
-            </div>
-            <div className="w-full bg-zinc-100 h-2 rounded-full overflow-hidden">
-              <div
-                className="bg-zinc-950 h-full rounded-full transition-all duration-300"
-                style={{ width: `${(wizardStep / 5) * 100}%` }}
-              />
-            </div>
+      <Modal isOpen={showProcessModal} onClose={() => setShowProcessModal(false)}
+        title="Process Monthly Payroll" maxWidth="max-w-xl">
+        <form onSubmit={handleInitiatePayroll} className="space-y-4 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <Select label="Payroll month" value={selectedMonth} onChange={e => setSelectedMonth(Number(e.target.value))}>
+              {MONTH_NAMES.map((name, i) => <option key={name} value={i}>{name}</option>)}
+            </Select>
+            <Input label="Payroll year" type="number" required min={1900} max={now.getFullYear() + 1}
+              value={selectedYear || ''} onChange={e => setSelectedYear(Number(e.target.value))} />
           </div>
-
-          {/* Step 1: Check Attendance */}
-          {wizardStep === 1 && (
-            <div className="space-y-3.5 pt-1">
-              <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="font-bold text-zinc-950 text-xs flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-zinc-900" />
-                  Step 1: Check Attendance
-                </p>
-                <p className="text-[11px] text-zinc-600">
-                  Select the billing month. The system will scan employee punch records, working days, and calculate total hours worked.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <Select
-                  label="Payroll Month"
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                >
-                  {MONTH_NAMES.map((m, idx) => (
-                    <option key={m} value={idx}>{m}</option>
-                  ))}
-                </Select>
-
-                <Select
-                  label="Payroll Year"
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
-                >
-                  <option value={2025}>2025</option>
-                  <option value={2026}>2026</option>
-                  <option value={2027}>2027</option>
-                </Select>
-              </div>
-
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">Payroll Cycle</p>
-                <p className="font-bold text-zinc-950 text-sm mt-0.5">
-                  {MONTH_NAMES[selectedMonth]} {selectedYear}
-                </p>
-                <p className="text-[11px] text-zinc-500 mt-0.5">
-                  Full cycle: 30 days &bull; Standard shift: {policy.standard_daily_hours} hrs/day
-                </p>
-              </div>
-
-              <div className="p-3 bg-zinc-100/70 rounded-xl text-[11px] text-zinc-600">
-                <strong>What happens next:</strong> In Step 2, we will check leaves taken and any advance loans to recover.
-              </div>
-
-              <div className="pt-3 border-t border-zinc-200 flex items-center justify-between">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowProcessModal(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  rightIcon={ArrowRight}
-                  onClick={() => setWizardStep(2)}
-                >
-                  Next: Check Leaves & Advances
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Step 2: Check Leaves & Advances */}
-          {wizardStep === 2 && (
-            <div className="space-y-3.5 pt-1">
-              <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="font-bold text-zinc-950 text-xs flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-zinc-800" />
-                  Step 2: Check Leaves & Advances
-                </p>
-                <p className="text-[11px] text-zinc-600">
-                  Verify approved paid and unpaid leaves for this period, along with any active salary advance deductions.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                  <span className="text-[10px] text-zinc-500 font-bold uppercase block">Approved Leaves</span>
-                  <p className="font-bold text-zinc-950 text-sm mt-0.5">Casual & Sick Leaves Checked</p>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">Paid leaves do not cut salary</p>
-                </div>
-                <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                  <span className="text-[10px] text-zinc-500 font-bold uppercase block">Advance Deductions</span>
-                  <p className="font-bold text-zinc-950 text-sm mt-0.5">Monthly Loan Recoveries</p>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">Auto-deducted from net pay</p>
-                </div>
-              </div>
-
-              <div className="p-3 bg-zinc-100/70 rounded-xl text-[11px] text-zinc-600">
-                <strong>What happens next:</strong> In Step 3, we calculate each worker's take-home pay using our standard formula.
-              </div>
-
-              <div className="pt-3 border-t border-zinc-200 flex items-center justify-between">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setWizardStep(1)}
-                >
-                  &larr; Back
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  rightIcon={ArrowRight}
-                  onClick={() => setWizardStep(3)}
-                >
-                  Next: Review Salary Calculation
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Step 3: Review Salary (The Clear Formula) */}
-          {wizardStep === 3 && (
-            <div className="space-y-3.5 pt-1">
-              <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="font-bold text-zinc-950 text-xs flex items-center gap-1.5">
-                  <Calculator className="w-4 h-4 text-zinc-800" />
-                  Step 3: Review Salary Calculation Formula
-                </p>
-                <p className="text-[11px] text-zinc-600">
-                  Every employee's take-home pay is calculated transparently using this exact formula:
-                </p>
-              </div>
-
-              {/* Prominent Formula Card */}
-              <div className="p-4 bg-zinc-950 text-white rounded-xl shadow-xs border border-zinc-800 text-center space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  Standard Calculation Formula
-                </span>
-                <p className="text-base sm:text-lg font-black tracking-tight text-white">
-                  Basic + Allowances âˆ’ Deductions = Take-Home
-                </p>
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-zinc-800 text-[11px] text-zinc-300">
-                  <div>
-                    <span className="text-zinc-400 block font-bold">1. Basic</span>
-                    Base Monthly CTC
-                  </div>
-                  <div>
-                    <span className="text-zinc-400 block font-bold">2. + Allowances</span>
-                    HRA + Overtime Pay
-                  </div>
-                  <div>
-                    <span className="text-zinc-400 block font-bold">3. âˆ’ Deductions</span>
-                    PF + Tax + Advances
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3 bg-zinc-100/70 rounded-xl text-[11px] text-zinc-600">
-                <strong>What happens next:</strong> In Step 4, we generate the payroll batch and lock it for approval.
-              </div>
-
-              <div className="pt-3 border-t border-zinc-200 flex items-center justify-between">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setWizardStep(2)}
-                >
-                  &larr; Back
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  rightIcon={ArrowRight}
-                  onClick={() => setWizardStep(4)}
-                >
-                  Next: Approve Payroll
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Step 4: Approve & Lock */}
-          {wizardStep === 4 && (
-            <div className="space-y-3.5 pt-1">
-              <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="font-bold text-zinc-950 text-xs flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-emerald-600" />
-                  Step 4: Approve & Lock Payroll
-                </p>
-                <p className="text-[11px] text-zinc-600">
-                  Ready to calculate and lock payroll for <strong>{MONTH_NAMES[selectedMonth]} {selectedYear}</strong>?
-                  Official employee payslips will be generated.
-                </p>
-              </div>
-
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1 text-[11px]">
-                <p className="font-bold text-zinc-950">Confirmation Checklist:</p>
-                <p className="text-zinc-600">&bull; Attendance punch records evaluated</p>
-                <p className="text-zinc-600">&bull; Paid leaves & unpaid deductions confirmed</p>
-                <p className="text-zinc-600">&bull; Statutory PF (12%) & Tax deductions applied</p>
-              </div>
-
-              <div className="pt-3 border-t border-zinc-200 flex items-center justify-between">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setWizardStep(3)}
-                >
-                  &larr; Back
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  loading={processingPayroll}
-                  leftIcon={CheckCircle2}
-                  onClick={async (e) => {
-                    await handleInitiatePayroll(e);
-                    setWizardStep(5);
-                  }}
-                >
-                  {processingPayroll ? 'Computing...' : 'Approve & Lock Payroll'}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Step 5: Pay & Disburse */}
-          {wizardStep === 5 && (
-            <div className="space-y-3.5 pt-1 text-center">
-              <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-zinc-950">
-                  Step 5: Payroll Approved & Ready to Pay!
-                </h4>
-                <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto">
-                  Salaries for {MONTH_NAMES[selectedMonth]} {selectedYear} have been computed and payslips generated.
-                </p>
-              </div>
-
-              <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 text-left text-xs space-y-1">
-                <p className="font-bold text-zinc-950">Next Action:</p>
-                <p className="text-[11px] text-zinc-600">
-                  You can now disburse payments via NEFT bank transfer, UPI, or cash directly from the Payroll table below.
-                </p>
-              </div>
-
-              <div className="pt-3 border-t border-zinc-200 flex items-center justify-center gap-2">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    setShowProcessModal(false);
-                    setWizardStep(1);
-                  }}
-                >
-                  Done (View Payroll Runs)
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
+          <p>Calculate {MONTH_NAMES[selectedMonth]} {selectedYear} for the whole company using saved attendance, payroll rules and advance balances.</p>
+          <p className="text-xs text-zinc-600">Review the totals under Payroll Runs. Approve &amp; Lock issues official payslips. Payment is separate.</p>
+          {runs.some(r => r.period_start === String(selectedYear) + '-' + String(selectedMonth + 1).padStart(2, '0') + '-01')
+            ? <Button onClick={() => { setShowProcessModal(false); setActiveTab('runs'); }}>View existing payroll run</Button>
+            : <Button type="submit" isLoading={processingPayroll} leftIcon={Calculator}>Calculate for review</Button>}
+        </form>
       </Modal>
 
       {/* MODAL 2: Disburse Payroll Modal */}
@@ -1609,14 +1332,14 @@ export const Payroll = () => {
                       <Building className="w-4 h-4 text-zinc-900" />
                       <span>{business?.name || 'Your company'}</span>
                     </h3>
-                    <p className="text-[11px] text-zinc-500">Corporate Campus (HQ) &bull; Verified Workforce Platform</p>
+                    <p className="text-[11px] text-zinc-500">Payroll statement</p>
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] font-bold text-zinc-900 bg-zinc-100 border border-zinc-300 px-2 py-0.5 rounded uppercase">
                       Official Payslip
                     </span>
                     <p className="text-[11px] text-zinc-600 font-mono mt-1 font-bold">
-                      {viewPayslip.payslip_number || 'PS-202610-0001'}
+                      {viewPayslip.payslip_number || '—'}
                     </p>
                   </div>
                 </div>
@@ -1628,15 +1351,15 @@ export const Payroll = () => {
                   </div>
                   <div>
                     <p className="text-[10px] text-zinc-400 font-bold uppercase">Employee ID</p>
-                    <p className="font-mono font-bold text-zinc-900 text-xs mt-0.5">{viewPayslip.employee_code || 'TRIN-0009'}</p>
+                    <p className="font-mono font-bold text-zinc-900 text-xs mt-0.5">{viewPayslip.employee_code || '—'}</p>
                   </div>
                   <div>
                     <p className="text-[10px] text-zinc-400 font-bold uppercase">Pay Period</p>
-                    <p className="font-semibold text-zinc-900 text-xs mt-0.5">{viewPayslip.period_display || viewPayslip.period || 'October 2026'}</p>
+                    <p className="font-semibold text-zinc-900 text-xs mt-0.5">{viewPayslip.period_display || viewPayslip.period || '—'}</p>
                   </div>
                   <div>
-                    <p className="text-[10px] text-zinc-400 font-bold uppercase">Payment Status</p>
-                    <p className="font-bold text-zinc-900 text-xs mt-0.5">VERIFIED / ISSUED</p>
+                    <p className="text-[10px] text-zinc-400 font-bold uppercase">Statement status</p>
+                    <p className="font-bold text-zinc-900 text-xs mt-0.5">ISSUED</p>
                   </div>
                 </div>
 
@@ -1674,24 +1397,11 @@ export const Payroll = () => {
                           </div>
                         ))
                       ) : (
-                        <>
-                          <div className="flex justify-between text-zinc-700">
-                            <span>Basic Salary</span>
-                            <span className="font-semibold">{formatINR(Number(viewPayslip.gross_salary || 55000) * 0.7)}</span>
-                          </div>
-                          <div className="flex justify-between text-zinc-700">
-                            <span>House Rent Allowance (HRA)</span>
-                            <span className="font-semibold">{formatINR(Number(viewPayslip.gross_salary || 55000) * 0.2)}</span>
-                          </div>
-                          <div className="flex justify-between text-zinc-700">
-                            <span>Special Allowance</span>
-                            <span className="font-semibold">{formatINR(Number(viewPayslip.gross_salary || 55000) * 0.1)}</span>
-                          </div>
-                        </>
+                        <p>Itemized earnings unavailable.</p>
                       )}
                       <div className="flex justify-between font-bold text-zinc-900 pt-1.5 border-t border-zinc-200">
                         <span>Gross Earnings</span>
-                        <span className="text-zinc-900">{formatINR(viewPayslip.gross_salary || 55000)}</span>
+                        <span className="text-zinc-900">{formatINR(viewPayslip.gross_salary)}</span>
                       </div>
                     </div>
                   </div>
@@ -1722,20 +1432,11 @@ export const Payroll = () => {
                           </div>
                         ))
                       ) : (
-                        <>
-                          <div className="flex justify-between text-zinc-700">
-                            <span>Provident Fund (PF - 12%)</span>
-                            <span className="font-semibold">{formatINR(Number(viewPayslip.gross_salary || 55000) * 0.12)}</span>
-                          </div>
-                          <div className="flex justify-between text-zinc-700">
-                            <span>Professional Tax &amp; TDS (5%)</span>
-                            <span className="font-semibold">{formatINR(Number(viewPayslip.gross_salary || 55000) * 0.05)}</span>
-                          </div>
-                        </>
+                        <p>Itemized deductions unavailable.</p>
                       )}
                       <div className="flex justify-between font-bold text-zinc-900 pt-1.5 border-t border-zinc-200">
                         <span>Total Deductions</span>
-                        <span className="text-zinc-900">{formatINR(viewPayslip.total_deductions || 5200)}</span>
+                        <span className="text-zinc-900">{formatINR(viewPayslip.total_deductions)}</span>
                       </div>
                     </div>
                   </div>
@@ -1744,11 +1445,11 @@ export const Payroll = () => {
                 <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 flex items-center justify-between">
                   <div>
                     <p className="text-[10px] font-bold text-zinc-800 uppercase tracking-wide">Net Take-Home Salary</p>
-                    <p className="text-xs text-zinc-500 mt-0.5">Credited directly to registered bank account</p>
+                    <p className="text-xs text-zinc-500 mt-0.5">After recorded deductions</p>
                   </div>
                   <div className="text-right">
                     <span className="text-xl font-black text-zinc-950">
-                      {formatINR(viewPayslip.net_salary || 49800)}
+                      {formatINR(viewPayslip.net_salary)}
                     </span>
                   </div>
                 </div>

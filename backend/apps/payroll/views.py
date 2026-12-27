@@ -215,6 +215,25 @@ class PayslipViewSet(viewsets.ReadOnlyModelViewSet):
     any_permissions = ['payroll.view', 'payroll.view_own']
     filterset_fields = ['employee']
 
+    @action(detail=False, methods=['get'], url_path='provisional')
+    def provisional(self, request):
+        from apps.accounts.services import PermissionService
+        from apps.attendance.models import AttendanceRecord
+        from .statements import pending_periods, monthly_statements
+
+        business = request.business
+        records = AttendanceRecord.objects.filter(
+            business=business, employee__business=business, employee__salary_type='HOURLY')
+        if request.query_params.get('own') == 'true' or not PermissionService.has_permissions(
+                request.user, business, ['payroll.view']):
+            records = records.filter(employee__user=request.user)
+        periods = pending_periods(records, business)
+        page = self.paginate_queryset(periods)
+        rows = monthly_statements(records, business, page if page is not None else periods)
+        response = self.get_paginated_response(rows) if page is not None else Response({'results': rows})
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
     @action(detail=False, methods=['get'], url_path='hourly-earnings')
     def hourly_earnings(self, request):
         from itertools import groupby

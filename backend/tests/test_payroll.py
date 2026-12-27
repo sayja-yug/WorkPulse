@@ -190,3 +190,62 @@ class TestPayrollEngine:
         response = PayslipViewSet.as_view({'get': 'hourly_earnings'})(request)
         assert response.status_code == 200
         assert [m['gross'] for m in response.data['months']] == [800, 500]
+
+    def test_provisional_slips_visible_to_owner_and_self_then_replaced_on_approval(self):
+        from rest_framework.test import APIClient
+        from apps.accounts.models import Permission
+        from apps.businesses.models import BusinessMembership
+        from apps.payroll.models import Payslip
+
+        def member(name, grants):
+            user = User.objects.create_user(email=f'{name}@example.test')
+            for code in grants:
+                Permission.objects.get_or_create(code=code, defaults={'name': code, 'module': 'payroll'})
+            BusinessMembership.objects.create(business=self.biz, user=user,
+                granted_permissions=grants, is_owner=name == 'owner')
+            return user
+
+        owner = member('owner', ['payroll.view', 'payroll.calculate', 'payroll.approve'])
+        staff = member('staff', ['payroll.view_own'])
+        colleague = member('colleague', ['payroll.view_own'])
+        self.emp.user = staff
+        self.emp.salary_type = 'HOURLY'
+        self.emp.save()
+        self.emp.salary_structures.update(base_salary=180, effective_from='2025-01-01')
+        for month, hours in [(10, '9.50'), (11, '27.49')]:
+            AttendanceRecord.objects.create(employee=self.emp, business=self.biz,
+                date=datetime.date(2025, month, 1), status='PRESENT', working_hours=Decimal(hours))
+        client = APIClient()
+        client.credentials(HTTP_X_BUSINESS_ID=str(self.biz.pk))
+        url = '/api/v1/payroll/payslips/provisional/'
+        client.force_authenticate(owner)
+        response = client.get(url)
+        assert response.status_code == 200
+        rows = response.json()['results']
+        assert len(rows) == 2
+        assert rows[0]['long_days'] == [{'date': '2025-11-01', 'hours': 27.49}]
+        assert rows[1]['gross'] == 1845 and rows[1]['net'] == 1600.2
+        client.force_authenticate(staff)
+        assert client.get(url).json()['results'] == rows
+        overview = client.get('/api/v1/reports/me/').json()['data']
+        assert overview['provisional'][1]['gross'] == 1845
+        assert overview['payslip'] is None
+        client.force_authenticate(colleague)
+        assert not client.get(url, {'employee': self.emp.pk}).json()['results']
+        assert not PayrollRun.objects.exists() and not Payslip.objects.exists()
+
+        client.force_authenticate(owner)
+        run = client.post('/api/v1/payroll/runs/', dict(name='October', period_start='2025-10-01',
+                          period_end='2025-10-31'), format='json')
+        assert run.status_code == 201, run.data
+        base = '/api/v1/payroll/runs/' + str(run.data['id'])
+        calc = client.post(base + '/calculate/')
+        assert calc.status_code == 200, calc.data
+        assert Decimal(calc.data['data']['total_net']) == Decimal('1600.20')
+        approved = client.post(base + '/approve/')
+        assert approved.status_code == 200, approved.data
+        for user in [owner, staff]:
+            client.force_authenticate(user)
+            assert client.get(url).json()['results'] == rows[:1]
+            issued = client.get('/api/v1/payroll/payslips/').json()['results']
+            assert len(issued) == 1 and issued[0]['period'] == 'October 2025'

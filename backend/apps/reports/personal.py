@@ -65,6 +65,14 @@ class PersonalOverviewView(APIView):
                 balances = employee.leave_balances.filter(year=today.year, leave_type__business=business).select_related('leave_type').order_by('leave_type__name')
                 data['leave'] = [{'name': item.leave_type.name, 'available': item.available} for item in balances]
             if grants & {'payroll.view_own', 'payroll.view'}:
+                if employee.salary_type == 'HOURLY':
+                    from apps.payroll.statements import monthly_statements, pending_periods
+                    records = employee.attendance_records.filter(business=business)
+                    periods = list(pending_periods(records, business)[:3])
+                    data['provisional'] = [
+                        {key: row.get(key) for key in ('month', 'hours', 'gross', 'current')}
+                        for row in monthly_statements(records, business, periods)
+                    ]
                 slip = employee.payslips.filter(business=business).order_by('-generated_at').first()
                 data['payslip'] = {'period': slip.period_display, 'number': slip.payslip_number} if slip else None
         return Response({'data': data}, headers={'Cache-Control': 'private, no-store'})

@@ -190,3 +190,9 @@
   .dashboard-welcome { min-height: 99px; }
   .dashboard-welcome::before { width: 36%; opacity: .18; }
 }
+
+@media print {
+  body:has(> .hourly-print) > :not(.hourly-print) { display: none !important; }
+  body:has(> .hourly-print) { overflow: visible !important; }
+  body > .hourly-print { display: block !important; }
+}

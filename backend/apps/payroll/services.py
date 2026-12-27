@@ -38,6 +38,7 @@ class PayrollService:
             standard = Decimal('8')
         regular = overtime = days = Decimal('0')
         assumed = incomplete = 0
+        long_days = []
         for rec in records:
             if rec.status not in ('PRESENT', 'HALF_DAY', 'ON_DUTY'):
                 continue
@@ -55,6 +56,8 @@ class PayrollService:
                 else:
                     incomplete += 1
                     continue
+            if hours > 24:
+                long_days.append({'date': rec.date, 'hours': hours})
             extra = max(Decimal('0'), hours - target) if policy['enable_overtime'] else Decimal('0')
             regular += hours - extra
             overtime += extra
@@ -62,7 +65,26 @@ class PayrollService:
         premium = (overtime * rate * Decimal(str(policy['overtime_multiplier']))).quantize(Decimal('0.01'))
         return dict(hours=regular + overtime, regular=regular, overtime=overtime,
                     days=days, assumed=assumed, incomplete=incomplete, basic=basic,
-                    overtime_pay=premium, gross=basic + premium)
+                    overtime_pay=premium, gross=basic + premium, long_days=long_days)
+
+    @staticmethod
+    def basic_deductions(basic):
+        return ((basic * Decimal('0.12')).quantize(Decimal('0.01')),
+                (basic * Decimal('0.05')).quantize(Decimal('0.01')))
+
+    @staticmethod
+    def advance_deductions(business, employee_ids):
+        totals = {}
+        advances = Advance.objects.filter(
+            business=business, employee_id__in=employee_ids, remaining_balance__gt=0,
+            status__in=[Advance.Status.APPROVED, Advance.Status.DISBURSED, Advance.Status.DEDUCTING],
+        )
+        for adv in advances:
+            amount = adv.monthly_deduction or adv.remaining_balance
+            if amount <= 0:
+                amount = adv.remaining_balance
+            totals[adv.employee_id] = totals.get(adv.employee_id, 0) + min(amount, adv.remaining_balance)
+        return totals
 
     @classmethod
     def generate_unique_payslip_number(cls, business, payroll_run, employee, index):
@@ -112,6 +134,7 @@ class PayrollService:
         period_days = (payroll_run.period_end - payroll_run.period_start).days + 1
         total_days_in_period = Decimal(str(max(1, period_days)))
 
+        advance_totals = cls.advance_deductions(business, employees.values('pk'))
         for emp in employees:
             salary_struct = EmployeeSalaryStructure.objects.filter(
                 employee=emp,
@@ -219,11 +242,7 @@ class PayrollService:
             gross_salary = (basic_earning + overtime_pay).quantize(Decimal('0.01'))
 
             # DEDUCTIONS
-            # 1. Statutory PF (12% of basic)
-            pf_deduction = (basic_earning * Decimal('0.12')).quantize(Decimal('0.01'))
-
-            # 2. Professional Tax / TDS (5% of basic)
-            tax_deduction = (basic_earning * Decimal('0.05')).quantize(Decimal('0.01'))
+            pf_deduction, tax_deduction = cls.basic_deductions(basic_earning)
 
             # 3. Shortfall Cut (Hours worked < standard required hours)
             shortfall_deduction = Decimal('0.00')
@@ -236,18 +255,7 @@ class PayrollService:
                 unpaid_leave_deduction = (unpaid_leave_days * daily_rate).quantize(Decimal('0.01'))
 
             # 5. Advance / Loan deduction
-            advance_deduction = Decimal('0.00')
-            active_advances = Advance.objects.filter(
-                employee=emp,
-                status__in=[Advance.Status.APPROVED, Advance.Status.DISBURSED, Advance.Status.DEDUCTING],
-                remaining_balance__gt=Decimal('0.00')
-            )
-            for adv in active_advances:
-                to_deduct = adv.monthly_deduction if (adv.monthly_deduction and adv.monthly_deduction > Decimal('0.00')) else adv.remaining_balance
-                to_deduct = min(to_deduct, adv.remaining_balance)
-                advance_deduction += to_deduct
-
-            advance_deduction = advance_deduction.quantize(Decimal('0.01'))
+            advance_deduction = advance_totals.get(emp.pk, Decimal('0.00'))
 
             total_emp_deductions = (pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction + advance_deduction).quantize(Decimal('0.01'))
             net_salary = max(Decimal('0.00'), (gross_salary - total_emp_deductions).quantize(Decimal('0.01')))

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, CalendarDays, Clock3, FileText, Leaf, LogIn, LogOut, MapPin, Timer } from 'lucide-react';
+import { formatINR } from '../../utils/formatters';
 import api from '../../api/client';
 import { useNotification } from '../../context/NotificationContext';
 
@@ -97,8 +98,17 @@ export function EmployeeOverview() {
       {data.leave && <section className={card}><CardHeading icon={Leaf} title="My leave balance" to="/leaves" link="View my leave" />
         {data.leave.length ? <dl className="divide-y divide-zinc-100">{data.leave.map(item => <div key={item.name} className="flex justify-between gap-2 py-2 text-sm"><dt>{item.name}</dt><dd className="font-semibold tabular-nums">{Number(item.available)} days</dd></div>)}</dl> : <p className="text-sm text-zinc-600">No leave balance allocated for this year.</p>}
       </section>}
-      {'payslip' in data && <section className={card}><CardHeading icon={FileText} title="Latest payslip" to="/payroll" link="View my payslips" />
-        {data.payslip ? <><p className="font-semibold">{data.payslip.period}</p><p className="mt-1 text-xs text-zinc-600">{data.payslip.number}</p></> : <p className="text-sm text-zinc-600">Your payslip will appear here when payroll issues it.</p>}
+      {'payslip' in data && <section className={card}><CardHeading icon={FileText} title="My payslips" to="/payroll" link="View my payslips" />
+        {data.provisional?.length > 0 && <>
+          <p className="text-xs font-semibold text-zinc-600">Provisional gross earnings</p>
+          {data.provisional.map(row => <div key={row.month} className="flex justify-between gap-2 py-2 text-sm border-b border-zinc-100">
+            <span>{row.month}{row.current && ' · To date'}<br /><span className="text-xs text-zinc-500">{row.hours != null && row.hours + ' hours'}</span></span>
+            <strong>{row.gross == null ? 'Rate missing' : formatINR(row.gross)}</strong>
+          </div>)}
+        </>}
+        {data.payslip && <p className="mt-2 text-sm">Latest issued · {data.payslip.period} · {data.payslip.number}</p>}
+        {!data.payslip && !data.provisional?.length && <p className="text-sm text-zinc-600">No payslips issued yet.</p>}
+        <Link to="/payroll" className="inline-block mt-3 text-sm font-semibold underline">View all payslips</Link>
       </section>}
     </div>
   </div>;

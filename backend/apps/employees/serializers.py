@@ -171,41 +171,28 @@ class EmployeeListSerializer(serializers.ModelSerializer):
     managed_branch_id = serializers.SerializerMethodField()
     managed_branch_name = serializers.SerializerMethodField()
 
+    def _manager_roles(self, obj):
+        if not obj.user_id:
+            return []
+        if hasattr(obj.user, 'manager_roles'):
+            return obj.user.manager_roles
+        if not hasattr(obj, '_manager_roles'):
+            obj._manager_roles = list(obj.user.user_roles.filter(
+                business=obj.business, role__code='BRANCH_MANAGER').select_related('branch'))
+        return obj._manager_roles
+
     def get_is_branch_manager(self, obj):
-        if not obj.user:
-            return False
-        from apps.accounts.models import UserRole
-        return UserRole.objects.filter(
-            user=obj.user,
-            business=obj.business,
-            role__code='BRANCH_MANAGER'
-        ).exists()
+        return bool(self._manager_roles(obj))
 
     def get_managed_branch_id(self, obj):
-        if not obj.user:
-            return None
-        from apps.accounts.models import UserRole
-        ur = UserRole.objects.filter(
-            user=obj.user,
-            business=obj.business,
-            role__code='BRANCH_MANAGER',
-            branch__isnull=False
-        ).first()
-        return str(ur.branch_id) if ur else None
+        return next((str(r.branch_id) for r in self._manager_roles(obj) if r.branch_id), None)
 
     def get_managed_branch_name(self, obj):
-        if not obj.user:
-            return None
-        from apps.accounts.models import UserRole
-        ur = UserRole.objects.filter(
-            user=obj.user,
-            business=obj.business,
-            role__code='BRANCH_MANAGER',
-            branch__isnull=False
-        ).select_related('branch').first()
-        return ur.branch.name if ur and ur.branch else None
+        return next((r.branch.name for r in self._manager_roles(obj) if r.branch_id), None)
 
     def get_base_salary(self, obj):
+        if hasattr(obj, 'list_salary'):
+            return float(obj.list_salary) if obj.list_salary is not None else None
         struct = obj.salary_structures.filter(is_current=True).first()
         return float(struct.base_salary) if struct else None
 
@@ -217,6 +204,8 @@ class EmployeeListSerializer(serializers.ModelSerializer):
         return None
 
     def _get_today_record(self, obj):
+        if hasattr(obj, 'today_punches'):
+            return obj.today_punches[0] if obj.today_punches else None
         if not hasattr(obj, '_cached_today_record'):
             today = timezone.now().date()
             from apps.attendance.models import AttendanceRecord
@@ -240,6 +229,8 @@ class EmployeeListSerializer(serializers.ModelSerializer):
         return 'ACTIVE'
 
     def _get_last_punch_date(self, obj):
+        if hasattr(obj, 'list_last_punch'):
+            return str(obj.list_last_punch) if obj.list_last_punch else None
         if not hasattr(obj, '_cached_last_punch'):
             from apps.attendance.models import AttendanceRecord
             last_rec = AttendanceRecord.objects.filter(employee=obj, check_in__isnull=False).order_by('-date').first()

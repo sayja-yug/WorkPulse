@@ -215,6 +215,35 @@ class PayslipViewSet(viewsets.ReadOnlyModelViewSet):
     any_permissions = ['payroll.view', 'payroll.view_own']
     filterset_fields = ['employee']
 
+    @action(detail=False, methods=['get'], url_path='hourly-earnings')
+    def hourly_earnings(self, request):
+        from itertools import groupby
+        from django.shortcuts import get_object_or_404
+        from rest_framework.serializers import UUIDField
+        from apps.accounts.services import PermissionService
+        from apps.employees.models import Employee
+
+        business = getattr(request, 'business', None) or request.user.active_business
+        if not business:
+            raise ValidationError('Select a business first.')
+        employees = Employee.objects.filter(business=business)
+        if not PermissionService.has_permissions(request.user, business, ['payroll.view']):
+            employees = employees.filter(user=request.user)
+        employee_id = UUIDField().run_validation(request.query_params.get('employee'))
+        employee = get_object_or_404(employees, pk=employee_id)
+        if employee.salary_type != 'HOURLY':
+            return Response({'months': []})
+        structure = employee.salary_structures.filter(is_current=True).first()
+        if not structure or not structure.base_salary:
+            return Response({'months': [], 'missing_rate': True})
+        policy = PayrollService.get_company_policy(business)
+        records = employee.attendance_records.filter(business=business).order_by('-date')
+        months = []
+        for month, rows in groupby(records, lambda r: r.date.strftime('%B %Y')):
+            wages = PayrollService.hourly_earnings(rows, structure.base_salary, policy)
+            months.append({'month': month, **wages})
+        return Response({'months': months, 'rate': structure.base_salary})
+
     def get_queryset(self):
         business = getattr(self.request, 'business', None) or getattr(self.request.user, 'active_business', None)
         user = self.request.user

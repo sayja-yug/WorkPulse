@@ -155,3 +155,38 @@ class TestPayrollEngine:
         assert data['status'] == 'APPROVED'
         assert len(data['items']) == 1
 
+
+    def test_hourly_attendance(self):
+        self.emp.salary_type = 'HOURLY'
+        self.emp.save()
+        self.emp.salary_structures.update(base_salary=100)
+        for day, (status, hours) in enumerate([
+            ('PRESENT', 6), ('PRESENT', 10), ('ABSENT', 0), ('HALF_DAY', 0)
+        ], 1):
+            AttendanceRecord.objects.create(employee=self.emp, business=self.biz,
+                date=datetime.date(2026, 11, day), status=status, working_hours=hours, source='MANUAL')
+        for month, expected in [(11, 2100), (12, 0)]:
+            run = PayrollRun.objects.create(business=self.biz, name=str(month),
+                period_start=datetime.date(2026, month, 1), period_end=datetime.date(2026, month, 30))
+            item = PayrollService.calculate_payroll_run(run).items.get()
+            assert item.gross_salary == expected
+            assert item.net_salary == (1794 if month == 11 else 0)
+
+    def test_two_month_preview_without_payslips(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from apps.payroll.views import PayslipViewSet
+
+        self.emp.salary_type = 'HOURLY'
+        self.emp.save()
+        self.emp.salary_structures.update(base_salary=100)
+        for month, hours in [(10, 5), (11, 0)]:
+            AttendanceRecord.objects.create(
+                business=self.biz, employee=self.emp, date=datetime.date(2026, month, 1),
+                status='PRESENT', working_hours=hours, source='MANUAL')
+        user = User.objects.create_user(email='manager@example.com', is_superuser=True,
+                                        active_business=self.biz)
+        request = APIRequestFactory().get('/', {'employee': str(self.emp.pk)})
+        force_authenticate(request, user=user)
+        response = PayslipViewSet.as_view({'get': 'hourly_earnings'})(request)
+        assert response.status_code == 200
+        assert [m['gross'] for m in response.data['months']] == [800, 500]

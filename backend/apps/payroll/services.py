@@ -31,6 +31,39 @@ class PayrollService:
             policy.update(settings['payroll_policy'])
         return policy
 
+    @staticmethod
+    def hourly_earnings(records, rate, policy):
+        standard = Decimal(str(policy['standard_daily_hours']))
+        if standard <= 0:
+            standard = Decimal('8')
+        regular = overtime = days = Decimal('0')
+        assumed = incomplete = 0
+        for rec in records:
+            if rec.status not in ('PRESENT', 'HALF_DAY', 'ON_DUTY'):
+                continue
+            fraction = Decimal('0.5') if rec.status == 'HALF_DAY' else Decimal('1')
+            days += fraction
+            target = standard * fraction
+            hours = rec.working_hours or Decimal('0')
+            if hours <= 0:
+                if rec.check_in and rec.check_out and rec.check_out > rec.check_in:
+                    seconds = (rec.check_out - rec.check_in).total_seconds()
+                    hours = (Decimal(str(seconds)) / 3600).quantize(Decimal('0.01'))
+                elif rec.source == 'MANUAL' and not rec.check_in and not rec.check_out:
+                    hours = target
+                    assumed += 1
+                else:
+                    incomplete += 1
+                    continue
+            extra = max(Decimal('0'), hours - target) if policy['enable_overtime'] else Decimal('0')
+            regular += hours - extra
+            overtime += extra
+        basic = (regular * rate).quantize(Decimal('0.01'))
+        premium = (overtime * rate * Decimal(str(policy['overtime_multiplier']))).quantize(Decimal('0.01'))
+        return dict(hours=regular + overtime, regular=regular, overtime=overtime,
+                    days=days, assumed=assumed, incomplete=incomplete, basic=basic,
+                    overtime_pay=premium, gross=basic + premium)
+
     @classmethod
     def generate_unique_payslip_number(cls, business, payroll_run, employee, index):
         year_month = payroll_run.period_start.strftime('%Y%m')
@@ -85,7 +118,9 @@ class PayrollService:
                 is_current=True
             ).first()
 
-            base_salary = salary_struct.base_salary if salary_struct else Decimal('30000.00')
+            base_salary = salary_struct.base_salary if salary_struct else (
+                Decimal('0') if emp.salary_type == 'HOURLY' else Decimal('30000.00')
+            )
 
             effective_daily_hours = standard_daily_hours if standard_daily_hours > Decimal('0.00') else Decimal('8.0')
             salary_type = getattr(emp, 'salary_type', 'MONTHLY') or 'MONTHLY'
@@ -106,19 +141,24 @@ class PayrollService:
 
             # Fetch monthly attendance records
             att_records = AttendanceRecord.objects.filter(
-                employee=emp,
+                employee=emp, business=business,
                 date__gte=payroll_run.period_start,
                 date__lte=payroll_run.period_end
             )
 
             total_overtime_hours = Decimal('0.00')
             total_shortfall_hours = Decimal('0.00')
-            total_worked_hours = Decimal('0.00')
             unpaid_leave_days = Decimal('0.00')
             present_days = Decimal('0.00')
             paid_leave_days = Decimal('0.00')
 
-            if att_records.exists():
+            if salary_type == 'HOURLY':
+                wages = cls.hourly_earnings(att_records, hourly_rate, policy)
+                present_days = wages['days']
+                total_overtime_hours = wages['overtime']
+                paid_leave_days = sum(r.status == 'PAID_LEAVE' for r in att_records)
+                unpaid_leave_days = sum(r.status in ('UNPAID_LEAVE', 'ABSENT') for r in att_records)
+            elif att_records.exists():
                 for rec in att_records:
                     if rec.status == AttendanceRecord.Status.PRESENT:
                         present_days += Decimal('1.0')
@@ -126,7 +166,6 @@ class PayrollService:
                         if hrs == Decimal('0.00') and rec.check_in and rec.check_out:
                             diff = (rec.check_out - rec.check_in).total_seconds() / 3600.0
                             hrs = Decimal(str(round(diff, 2)))
-                        total_worked_hours += hrs
 
                         if hrs > Decimal('0.00'):
                             if hrs > standard_daily_hours:
@@ -137,7 +176,6 @@ class PayrollService:
                     elif rec.status == AttendanceRecord.Status.HALF_DAY:
                         present_days += Decimal('0.5')
                         hrs = Decimal(str(rec.working_hours or 0.0))
-                        total_worked_hours += hrs
                         target = (standard_daily_hours / Decimal('2.0')).quantize(Decimal('0.01'))
                         if hrs > target:
                             total_overtime_hours += (hrs - target)
@@ -158,8 +196,8 @@ class PayrollService:
 
             # EARNINGS
             if salary_type == 'HOURLY':
-                effective_hours = total_worked_hours if att_records.exists() else (present_days * effective_daily_hours)
-                basic_earning = (effective_hours * hourly_rate).quantize(Decimal('0.01'))
+                effective_hours = wages['regular']
+                basic_earning = wages['basic']
                 basic_component_name = f'Hourly Wages ({effective_hours} hrs @ ₹{hourly_rate}/hr)'
             elif salary_type == 'DAILY':
                 basic_earning = (present_days * daily_rate).quantize(Decimal('0.01'))
@@ -173,7 +211,9 @@ class PayrollService:
 
             # Overtime pay
             overtime_pay = Decimal('0.00')
-            if enable_overtime and total_overtime_hours > Decimal('0.00'):
+            if salary_type == 'HOURLY':
+                overtime_pay = wages['overtime_pay']
+            elif enable_overtime and total_overtime_hours > Decimal('0.00'):
                 overtime_pay = (total_overtime_hours * hourly_rate * overtime_multiplier).quantize(Decimal('0.01'))
 
             gross_salary = (basic_earning + overtime_pay).quantize(Decimal('0.01'))
@@ -192,7 +232,7 @@ class PayrollService:
 
             # 4. Unpaid Leave / Absent Cut
             unpaid_leave_deduction = Decimal('0.00')
-            if enable_unpaid_leave_deduction and unpaid_leave_days > Decimal('0.00'):
+            if salary_type != "HOURLY" and enable_unpaid_leave_deduction and unpaid_leave_days > Decimal('0.00'):
                 unpaid_leave_deduction = (unpaid_leave_days * daily_rate).quantize(Decimal('0.01'))
 
             # 5. Advance / Loan deduction

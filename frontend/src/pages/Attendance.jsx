@@ -64,7 +64,7 @@ export const Attendance = () => {
   // 1. Fetch available branches
   const fetchBranches = async () => {
     try {
-      const res = await api.get('/branches/');
+      const res = await api.lookup('/branches/');
       const data = res.data?.data || res.data?.results || res.data || [];
       const list = Array.isArray(data) ? data : [];
       setBranches(list);
@@ -111,10 +111,13 @@ export const Attendance = () => {
   useEffect(() => {
     fetchAttendance();
     if (!isSelfAttendanceOnly) {
-      fetchBranches();
       fetchEmployeesList(selectedBranch);
     }
 
+  }, [isSelfAttendanceOnly, selectedBranch]);
+
+  useEffect(() => {
+    if (!isSelfAttendanceOnly) fetchBranches();
     if (canPunchOwn && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -130,7 +133,7 @@ export const Attendance = () => {
       setGeoCoords(null);
       setGeoStatus('Location unavailable');
     }
-  }, [isSelfAttendanceOnly, selectedBranch]);
+  }, [isSelfAttendanceOnly, canPunchOwn, isBranchManagerStrict]);
 
   // Branch filter change handler
   const handleBranchChange = (newBranchId) => {

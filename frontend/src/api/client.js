@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { createLookupCache } from './lookupCache';
 
 const getBaseUrl = () => {
   let url = (import.meta.env.VITE_API_BASE_URL || '/api/v1').trim();
@@ -15,6 +16,13 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+const lookups = createLookupCache(
+  path => api.get(path).then(response => response.data),
+  () => JSON.stringify([localStorage.getItem('refresh_token') || localStorage.getItem('access_token'), localStorage.getItem('active_business_id')]),
+);
+api.lookup = path => lookups.read(path).then(data => ({ data }));
+window.addEventListener('storage', () => lookups.clear());
 
 api.interceptors.request.use(
   (config) => {
@@ -38,6 +46,7 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => {
+    if (response.config.method !== 'get') lookups.clear();
     // Standardize paginated DRF responses so both res.data.data and res.data.results work seamlessly
     if (response.data && response.data.results && !response.data.data) {
       response.data.data = response.data.results;
@@ -71,4 +80,3 @@ api.interceptors.response.use(
 );
 
 export default api;
-

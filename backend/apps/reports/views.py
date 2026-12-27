@@ -1,7 +1,7 @@
 import csv
 from datetime import timedelta
 
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import permissions, serializers, views
@@ -101,7 +101,14 @@ class PunchReportView(ReportView):
             ))
 
         today = timezone.localdate(timezone=zone)
-        groups = today_groups(employees, all_records, today)
+        marked = all_records.filter(date=today)
+        totals = employees.filter(status=Employee.Status.ACTIVE).aggregate(
+            active=Count('pk'),
+            present=Count('pk', filter=Q(pk__in=marked.filter(status__in=PRESENT).values('employee_id'))),
+            on_leave=Count('pk', filter=Q(pk__in=marked.filter(status__in=LEAVE).values('employee_id'))),
+        )
+        # One attendance record per employee per day, with mutually exclusive statuses.
+        totals['absent'] = totals['active'] - totals['present'] - totals['on_leave']
         trend_start = today - timedelta(days=6)
         daily_counts = dict(all_records.filter(date__range=(trend_start, today), status__in=PRESENT).values('date').annotate(total=Count('pk')).values_list('date', 'total'))
         trend = [{'date': day, 'present': daily_counts.get(day, 0)} for day in (trend_start + timedelta(days=i) for i in range(7))]
@@ -110,7 +117,7 @@ class PunchReportView(ReportView):
         return Response({'data': {
             'results': [row(record) for record in page], 'count': paginator.page.paginator.count,
             'branches': list(branches.values('id', 'name')), 'today': today, 'timezone': str(zone),
-            'totals': {key: group.count() for key, group in groups.items()}, 'trend': trend,
+            'totals': totals, 'trend': trend,
         }})
 
 

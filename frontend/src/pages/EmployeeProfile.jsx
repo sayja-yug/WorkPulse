@@ -66,6 +66,7 @@ export const EmployeeProfile = () => {
   const [attendance, setAttendance] = useState([]);
   const [shifts, setShifts] = useState([]);
   const [leaves, setLeaves] = useState([]);
+  const [earnings, setEarnings] = useState(null);
   const [payslips, setPayslips] = useState([]);
   const [advances, setAdvances] = useState([]);
   const [history, setHistory] = useState([]);
@@ -113,7 +114,16 @@ export const EmployeeProfile = () => {
           const d = res.data?.data || res.data?.results || [];
           setLeaves(Array.isArray(d) ? d : []);
         } else if (activeTab === 'salary') {
-          const res = await api.get('/payroll/payslips/', { params: { employee: id } });
+          setEarnings(null);
+          setPayslips([]);
+          const params = { employee: id };
+          const [res, preview] = await Promise.all([
+            api.get('/payroll/payslips/', { params }),
+            employee?.salary_type === 'HOURLY'
+              ? api.get('/payroll/payslips/hourly-earnings/', { params }).catch(() => null)
+              : null,
+          ]);
+          setEarnings(preview?.data?.data ?? preview?.data);
           const d = res.data?.data || res.data?.results || [];
           setPayslips(Array.isArray(d) ? d : []);
         } else if (activeTab === 'advances') {
@@ -132,7 +142,7 @@ export const EmployeeProfile = () => {
       }
     };
     fetchTab();
-  }, [activeTab, id]);
+  }, [activeTab, id, employee?.salary_type, employee?.base_salary]);
 
   const handleToggleStatus = async () => {
     const isActivating = ['INACTIVE', 'TERMINATED', 'ABSCONDING'].includes(employee.status);
@@ -458,14 +468,37 @@ export const EmployeeProfile = () => {
             ))}</div>
           )
         ) : activeTab === 'salary' ? (
-          payslips.length === 0 ? <p className="text-xs text-zinc-500">No payslips generated yet.</p> : (
+          <div className="space-y-4">
+            {employee.salary_type === 'HOURLY' && (
+              <section className="space-y-2 text-sm">
+                <h3 className="font-semibold">Estimated monthly earnings</h3>
+                {!earnings ? <p>Could not load earnings.</p>
+                  : earnings.missing_rate ? <p>Set the employee’s hourly rate to calculate earnings.</p>
+                  : !earnings.months.length ? <p>No attendance recorded yet.</p>
+                  : <>
+                    <p className="text-xs text-zinc-500">Based on the current rate of {formatINR(earnings.rate)}/hr, before deductions.</p>
+                    {earnings.months.map(m => (
+                      <div key={m.month} className="rounded-lg border border-zinc-200 p-3">
+                        <div className="flex justify-between font-semibold"><span>{m.month}</span><span>{formatINR(m.gross)}</span></div>
+                        <p>{m.regular} regular hrs · {formatINR(m.basic)}</p>
+                        {m.overtime > 0 && <p>{m.overtime} overtime hrs · {formatINR(m.overtime_pay)}</p>}
+                        {m.assumed > 0 && <p className="text-xs text-amber-700">Standard hours assumed for {m.assumed} manual entries.</p>}
+                        {m.incomplete > 0 && <p className="text-xs text-amber-700">Excluded {m.incomplete} entries with missing or invalid times.</p>}
+                      </div>
+                    ))}
+                  </>}
+              </section>
+            )}
+            <h3 className="text-sm font-semibold">Issued payslips</h3>
+            {payslips.length === 0 ? <p className="text-xs text-zinc-500">No payslips generated yet.</p> : (
             <div className="space-y-2 text-xs">{payslips.map((p) => (
               <div key={p.id} className="p-3 bg-zinc-50  rounded-lg flex justify-between border border-zinc-200 ">
                 <span className="font-semibold text-zinc-900 ">{p.period_display || p.payslip_number}</span>
                 <span className="font-bold text-zinc-900 ">{formatINR(p.net_salary || 0)}</span>
               </div>
             ))}</div>
-          )
+          )}
+          </div>
         ) : activeTab === 'advances' ? (
           advances.length === 0 ? <p className="text-xs text-zinc-500">No salary advances or loans.</p> : (
             <div className="space-y-2 text-xs">{advances.map((adv) => (

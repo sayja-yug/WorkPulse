@@ -60,6 +60,29 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             '-created_at', 'pk',
         )
 
+        if self.action == 'list':
+            from django.db.models import OuterRef, Prefetch, Subquery
+            from django.utils import timezone
+            from apps.accounts.models import UserRole
+            from apps.attendance.models import AttendanceRecord
+            from apps.payroll.models import EmployeeSalaryStructure
+
+            punches = AttendanceRecord.objects.filter(business=business, check_in__isnull=False)
+            salaries = EmployeeSalaryStructure.objects.filter(business=business, is_current=True)
+            managers = UserRole.objects.filter(business=business, role__code='BRANCH_MANAGER')
+            qs = qs.annotate(
+                list_last_punch=Subquery(punches.filter(employee_id=OuterRef('pk'))
+                                         .order_by('-date').values('date')[:1]),
+                list_salary=Subquery(salaries.filter(employee_id=OuterRef('pk'))
+                                     .values('base_salary')[:1]),
+            ).prefetch_related(
+                Prefetch('attendance_records', to_attr='today_punches',
+                         queryset=punches.filter(date=timezone.now().date())
+                         .only('employee_id', 'check_in', 'check_out')),
+                Prefetch('user__user_roles', to_attr='manager_roles',
+                         queryset=managers.select_related('branch')),
+            )
+
         if self.action in ('retrieve', 'history') and not PermissionService.has_permissions(self.request.user, business, ['employee.view']):
             return qs.filter(user=self.request.user)
 

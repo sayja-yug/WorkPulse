@@ -110,7 +110,8 @@ export const Employees = () => {
   const [desigFilter, setDesigFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [managerOnlyFilter, setManagerOnlyFilter] = useState(false);
-  const [attendanceRecords, setAttendanceRecords] = useState([]);
+  const employeeRequest = useRef(null);
+  const previousSearch = useRef(search);
 
   // Modals & Popups
   const [showModal, setShowModal] = useState(searchParams.get('action') === 'add');
@@ -150,9 +151,13 @@ export const Employees = () => {
   }, [searchParams]);
 
   const fetchEmployees = async () => {
+    employeeRequest.current?.abort();
+    const controller = new AbortController();
+    employeeRequest.current = controller;
     try {
       setLoading(true);
       const res = await api.get('/employees/', {
+        signal: controller.signal,
         params: {
           page,
           search: search || undefined,
@@ -162,30 +167,36 @@ export const Employees = () => {
           status: statusFilter || undefined,
         },
       });
+      if (controller.signal.aborted) return;
       const list = res.data?.results || res.data?.data || res.data || [];
       setEmployees(Array.isArray(list) ? list : []);
       setTotalCount(res.data?.count ?? (Array.isArray(list) ? list.length : 0));
       setHasNext(!!res.data?.next);
       setHasPrev(!!res.data?.previous);
     } catch (err) {
-      console.error('Failed to load employees', err);
+      if (!controller.signal.aborted) console.error('Failed to load employees', err);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchEmployees();
+    const typing = previousSearch.current !== search && search.length > 0;
+    previousSearch.current = search;
+    const timer = setTimeout(fetchEmployees, typing ? 250 : 0);
+    return () => {
+      clearTimeout(timer);
+      employeeRequest.current?.abort();
+    };
   }, [page, search, branchFilter, deptFilter, desigFilter, statusFilter]);
 
   useEffect(() => {
     Promise.allSettled([
-      api.get('/branches/'),
-      api.get('/branches/departments/'),
-      api.get('/branches/designations/'),
-      api.get('/shifts/'),
-      api.get('/attendance/'),
-    ]).then(([bRes, dRes, gRes, sRes, aRes]) => {
+      api.lookup('/branches/'),
+      api.lookup('/branches/departments/'),
+      api.lookup('/branches/designations/'),
+      api.lookup('/shifts/'),
+    ]).then(([bRes, dRes, gRes, sRes]) => {
       if (bRes.status === 'fulfilled') {
         const brList = bRes.value.data?.results || bRes.value.data?.data || [];
         setBranches(brList);
@@ -196,11 +207,10 @@ export const Employees = () => {
       if (dRes.status === 'fulfilled') setDepartments(dRes.value.data?.results || dRes.value.data?.data || []);
       if (gRes.status === 'fulfilled') setDesignations(gRes.value.data?.results || gRes.value.data?.data || []);
       if (sRes.status === 'fulfilled') setShifts(sRes.value.data?.results || sRes.value.data?.data || []);
-      if (aRes.status === 'fulfilled') setAttendanceRecords(aRes.value.data?.results || aRes.value.data?.data || []);
     });
   }, []);
 
-  const getInactivity = (emp) => calculateEmployeeInactivity(emp, attendanceRecords);
+  const getInactivity = (emp) => calculateEmployeeInactivity(emp);
 
   const displayedEmployees = employees.filter(emp => !managerOnlyFilter || emp.is_branch_manager);
   useEffect(() => { setSelected([]); }, [employees, managerOnlyFilter]);

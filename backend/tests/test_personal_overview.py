@@ -27,7 +27,7 @@ def test_personal_overview_uses_account_company_and_grants():
     url = '/api/v1/reports/me/'
     headers = {'HTTP_X_BUSINESS_ID': str(company.pk)}
     empty = client.get(url, {'employee': colleague.pk}, **headers).data['data']
-    assert empty['attendance'] == {'current': None, 'recent': []}
+    assert empty['attendance'] == {'current': None, 'recent': [], 'locked': False, 'version': 'empty'}
     assert {'payslip', 'leave', 'shift'}.isdisjoint(empty)
     for days in (2, 1):
         record = AttendanceRecord.objects.create(employee=mine, business=company, date=today - timedelta(days=days), check_in=timezone.now() - timedelta(days=days))

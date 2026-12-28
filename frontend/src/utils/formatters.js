@@ -1,3 +1,9 @@
+const money = new Intl.NumberFormat('en-IN', {
+  style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+
+export const formatMoney = amount => money.format(amount);
+
 export const formatINR = (amount) => {
   if (amount === null || amount === undefined || isNaN(amount)) return '₹0';
   return '₹' + Number(amount).toLocaleString('en-IN');

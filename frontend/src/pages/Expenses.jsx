@@ -1,31 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { MonthlyFinance, useMonthlyFinance } from '../components/MonthlyFinance';
 import api from '../api/client';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotification } from '../context/NotificationContext';
 import {
-  Receipt,
   Plus,
   ArrowDownLeft,
   ArrowUpRight,
-  TrendingDown,
-  TrendingUp,
   Wallet,
   Shield,
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
-import { Badge } from '../components/ui/Badge';
 import { Loader } from '../components/ui/Loader';
-import { formatINR, formatDate } from '../utils/formatters';
+import { formatMoney, formatDate } from '../utils/formatters';
 import { HelpButton } from '../components/ui/HelpButton';
 
 export const Expenses = () => {
   const { canManageExpenses, isAuditor } = usePermissions();
   const { toast } = useNotification();
 
-  const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { data, error, controls, page, go, choose, refresh } = useMonthlyFinance(true);
+  const transactions = data?.results || [];
   const [showModal, setShowModal] = useState(false);
-  const [summary, setSummary] = useState({ total_in: 0, total_out: 0, balance: 0 });
+  const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
     type: 'CASH_OUT',
     amount: '',
@@ -34,41 +31,10 @@ export const Expenses = () => {
     date: new Date().toISOString().split('T')[0],
   });
 
-  const fetchExpenses = async () => {
-    try {
-      setLoading(true);
-      const [txRes, balRes] = await Promise.all([
-        api.get('/expenses/transactions/'),
-        api.get('/expenses/balance/').catch(() => null),
-      ]);
-      const data = txRes.data?.data || txRes.data?.results || txRes.data || [];
-      const list = Array.isArray(data) ? data : data.results || [];
-      setTransactions(list);
-
-      // Compute totals
-      let tin = 0;
-      let tout = 0;
-      list.forEach((t) => {
-        if (t.type === 'CASH_IN') tin += Number(t.amount || 0);
-        else tout += Number(t.amount || 0);
-      });
-      const currentBalance = balRes?.data?.data?.current_balance !== undefined
-        ? Number(balRes.data.data.current_balance)
-        : (list.length > 0 ? Number(list[0].balance_after || tin - tout) : tin - tout);
-      setSummary({ total_in: tin, total_out: tout, balance: currentBalance });
-    } catch (err) {
-      console.error('Failed to load expenses', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchExpenses();
-  }, []);
-
   const handleCreate = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await api.post('/expenses/transactions/', formData);
       setShowModal(false);
@@ -79,10 +45,13 @@ export const Expenses = () => {
         payment_mode: 'CASH',
         date: new Date().toISOString().split('T')[0],
       });
-      fetchExpenses();
+      choose(formData.date.slice(0, 7));
+      refresh();
       toast.success('Transaction recorded in Cashbook successfully!');
     } catch (err) {
       toast.error(err.response?.data?.error?.message || err.response?.data?.detail || 'Transaction recording failed');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -96,11 +65,12 @@ export const Expenses = () => {
             <span>Cashbook &amp; Business Expenses</span>
           </h2>
           <p className="text-xs text-zinc-500  mt-0.5">
-            Real-time daily cash inflows, business expenditures, receipts, and petty cash ledger
+            Monthly expenses and payments across cash, bank, card and UPI
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {controls}
           {/* Record Transaction Button: Only visible to Accountants & Owners */}
           {canManageExpenses && (
             <button
@@ -128,58 +98,24 @@ export const Expenses = () => {
         </div>
       </div>
 
-      {/* Cash Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white  p-5 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-zinc-500  uppercase tracking-wider">Current Cash Balance</p>
-            <p className="text-2xl font-bold text-zinc-950  mt-1">{formatINR(summary.balance)}</p>
-            <p className="text-[11px] text-zinc-400 mt-0.5">Available in petty cash safe</p>
-          </div>
-          <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl border border-zinc-200 ">
-            <Wallet className="w-6 h-6" />
-          </div>
-        </div>
-
-        <div className="bg-white  p-5 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-zinc-500  uppercase tracking-wider">Total Cash In (Inflow)</p>
-            <p className="text-2xl font-bold text-zinc-950  mt-1">{formatINR(summary.total_in)}</p>
-            <p className="text-[11px] text-zinc-500  mt-0.5">Deposits &amp; sales receipts</p>
-          </div>
-          <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl border border-zinc-200 ">
-            <ArrowDownLeft className="w-6 h-6" />
-          </div>
-        </div>
-
-        <div className="bg-white  p-5 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-zinc-500  uppercase tracking-wider">Total Cash Out (Expenses)</p>
-            <p className="text-2xl font-bold text-zinc-950  mt-1">{formatINR(summary.total_out)}</p>
-            <p className="text-[11px] text-zinc-500  mt-0.5">Disbursements &amp; purchases</p>
-          </div>
-          <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl border border-zinc-200 ">
-            <ArrowUpRight className="w-6 h-6" />
-          </div>
-        </div>
-      </div>
+      <MonthlyFinance data={data?.financials} ledger />
 
       {/* Transactions Ledger */}
       <div className="bg-white  rounded-xl border border-zinc-200  shadow-xs overflow-hidden">
         <div className="p-4 border-b border-zinc-200  bg-zinc-50/50  flex items-center justify-between">
           <h3 className="text-xs font-bold text-zinc-950  uppercase tracking-wider">
-            Daily Cashbook Audit Trail
+            Cash movements
           </h3>
-          <span className="text-[11px] font-semibold text-zinc-500 ">{transactions.length} Transactions</span>
+          <span className="text-[11px] font-semibold text-zinc-500 ">{data ? data.count + ' transactions' : ''}</span>
         </div>
 
-        {loading ? (
+        {error ? <p className="p-4" role="alert">{error}</p> : !data ? (
           <Loader message="Loading cashbook transactions..." />
         ) : transactions.length === 0 ? (
           <div className="p-12 text-center text-zinc-500 text-xs space-y-2">
             <Wallet className="w-8 h-8 text-zinc-300 mx-auto" />
-            <p className="font-bold text-zinc-800 text-sm">No cashbook entries recorded yet.</p>
-            <p className="text-zinc-500 text-xs">Click &quot;Record Cash Entry&quot; to log your first income or expense voucher.</p>
+            <p className="font-bold text-zinc-800 text-sm">No cash movements in this month.</p>
+            <p className="text-zinc-500 text-xs">Salary payments appear here after disbursement.</p>
             {canManageExpenses && (
               <button
                 type="button"
@@ -201,40 +137,40 @@ export const Expenses = () => {
                   <th className="py-3 px-4">Description</th>
                   <th className="py-3 px-4">Mode</th>
                   <th className="py-3 px-4">Amount</th>
-                  <th className="py-3 px-4 text-right">Balance After</th>
+                  <th className="py-3 px-4 text-right">Source</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 ">
                 {transactions.map((t) => (
-                  <tr key={t.id} className="hover:bg-zinc-50  transition-colors">
+                  <tr key={t.source + t.id} className="hover:bg-zinc-50  transition-colors">
                     <td className="py-3.5 px-4 font-semibold text-zinc-900 ">
-                      {formatDate(t.date || t.created_at)}
+                      {formatDate(t.entry_date)}
                     </td>
                     <td className="py-3.5 px-4">
                       <span
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-100  text-zinc-900  border border-zinc-300 "
                       >
-                        {t.type === 'CASH_IN' ? (
+                        {t.direction === 'CASH_IN' ? (
                           <ArrowDownLeft className="w-3 h-3 text-zinc-700 " />
                         ) : (
                           <ArrowUpRight className="w-3 h-3 text-zinc-700 " />
                         )}
-                        {t.type}
+                        {t.direction === 'CASH_IN' ? 'Cash in' : 'Cash out'}
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-zinc-700  font-medium">
-                      {t.description || 'Petty cash disbursement'}
+                      {t.narration || 'Petty cash disbursement'}
                     </td>
                     <td className="py-3.5 px-4 text-zinc-500  font-mono text-[11px]">
-                      {t.payment_mode || 'CASH'}
+                      {(t.payment_mode || 'CASH').replaceAll('_', ' ')}
                     </td>
                     <td
                       className="py-3.5 px-4 font-bold text-zinc-950 "
                     >
-                      {t.type === 'CASH_IN' ? '+' : '-'} {formatINR(t.amount)}
+                      {t.direction === 'CASH_IN' ? '+' : '-'} {formatMoney(t.amount)}
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono text-zinc-900  font-semibold">
-                      {formatINR(t.balance_after || summary.balance)}
+                      {t.source}
                     </td>
                   </tr>
                 ))}
@@ -243,6 +179,12 @@ export const Expenses = () => {
           </div>
         )}
       </div>
+
+      {(data?.previous || data?.next) && <div className="flex justify-end items-center gap-4 text-sm">
+        <button disabled={!data.previous} className="disabled:opacity-40" onClick={() => go(page - 1)}>Previous</button>
+        <span>Page {page}</span>
+        <button disabled={!data.next} className="disabled:opacity-40" onClick={() => go(page + 1)}>Next</button>
+      </div>}
 
       {/* Record Modal */}
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Record Cashbook Entry">
@@ -321,7 +263,7 @@ export const Expenses = () => {
               Cancel
             </button>
             <button
-              type="submit"
+              type="submit" disabled={saving}
               className="px-4 py-1.5 text-xs font-bold bg-zinc-950 hover:bg-black text-white    rounded-lg shadow-xs transition-colors cursor-pointer"
             >
               Save Entry

@@ -1,4 +1,7 @@
 from common.permissions import HasPermission
+from common.pagination import StandardResultsSetPagination
+from rest_framework.exceptions import PermissionDenied
+from .finance import company_grants, ledger_entries, month_range, monthly_finance
 from rest_framework import viewsets, permissions, status, views
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -30,26 +33,13 @@ class ExpenseViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         # Gracefully handle cash transactions posted to /api/v1/expenses/
         if request.data.get('type') in ['CASH_IN', 'CASH_OUT']:
-            business = getattr(request, 'business', None)
-            if not business:
-                business_id = request.headers.get('X-Business-ID') or request.META.get('HTTP_X_BUSINESS_ID')
-                if business_id:
-                    from apps.businesses.models import Business
-                    business = Business.objects.filter(id=business_id).first()
-                elif getattr(request.user, 'active_business', None):
-                    business = request.user.active_business
-
+            form = CashTransactionSerializer(data=request.data, context=self.get_serializer_context())
+            form.is_valid(raise_exception=True)
+            fields = dict(form.validated_data)
             tx = CashbookService.record_transaction(
-                business=business,
-                tx_type=request.data.get('type'),
-                amount=request.data.get('amount'),
-                description=request.data.get('description', ''),
-                date=request.data.get('date'),
-                created_by=request.user,
-                payment_mode=request.data.get('payment_mode', 'Cash'),
-                reference=request.data.get('reference', '')
-            )
-            return Response({'success': True, 'data': CashTransactionSerializer(tx).data}, status=status.HTTP_201_CREATED)
+                business=request.business, created_by=request.user, tx_type=fields.pop('type'), **fields)
+            return Response({'success': True, 'data': CashTransactionSerializer(tx).data},
+                            status=status.HTTP_201_CREATED)
 
         return super().create(request, *args, **kwargs)
 
@@ -100,14 +90,27 @@ class CashbookBalanceView(views.APIView):
     permission_map = {'read': ['expense.view'], 'write': ['expense.create'], 'approve': ['expense.approve']}
 
     def get(self, request):
-        business = getattr(request, 'business', None)
-        if not business:
-            business_id = request.headers.get('X-Business-ID') or request.META.get('HTTP_X_BUSINESS_ID')
-            if business_id:
-                from apps.businesses.models import Business
-                business = Business.objects.filter(id=business_id).first()
-            elif getattr(request.user, 'active_business', None):
-                business = request.user.active_business
-        balance = CashbookService.get_current_balance(business) if business else 0
-        return Response({'success': True, 'data': {'current_balance': str(balance)}})
+        business = request.business
+        grants = company_grants(request.user, business)
+        balance = CashbookService.get_current_balance(business, include_payroll='payroll.view' in grants)
+        return Response({'success': True, 'data': {'current_balance': str(balance)}},
+                        headers={'Cache-Control': 'private, no-store'})
 
+
+class MonthlyLedgerView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    required_permissions = ['expense.view']
+
+    def get(self, request):
+        business = request.business
+        grants = company_grants(request.user, business)
+        if 'expense.view' not in grants:
+            raise PermissionDenied('Company-wide expense access is required.')
+        period = month_range(request, business)
+        paginator = StandardResultsSetPagination()
+        rows = ledger_entries(business, period, 'payroll.view' in grants)
+        page = paginator.paginate_queryset(rows, request)
+        response = paginator.get_paginated_response(page)
+        response.data['financials'] = monthly_finance(business, period, grants)
+        response['Cache-Control'] = 'private, no-store'
+        return response

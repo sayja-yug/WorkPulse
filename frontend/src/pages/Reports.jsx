@@ -1,55 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, CalendarClock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Card, CardContent, Loader } from '../components/ui';
-import { formatINR } from '../utils/formatters';
-import api from '../api/client';
+import { MonthlyFinance, useMonthlyFinance } from '../components/MonthlyFinance';
 
 export const Reports = () => {
   const { business, hasPermission } = useAuth();
-  const [report, setReport] = useState(null);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setReport(null);
-    setError(false);
-    if (!hasPermission('report.view')) return;
-    api.get('/reports/overview/', { signal: controller.signal })
-      .then(({ data }) => setReport(data.data))
-      .catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
-  }, [business?.id]);
+  const { data: report, error, controls } = useMonthlyFinance();
 
   const metrics = report ? [
     ['Active employees', report.active_employees],
     ['Branches', report.branches_count],
     ['Departments', report.departments_count],
   ] : [];
-  if (report?.financials?.monthly_payroll_total != null) {
-    metrics.push(['Latest payroll', formatINR(report.financials.monthly_payroll_total)]);
-  }
-  if (report?.financials?.monthly_expenses_total != null) {
-    metrics.push(['Expenses this month', formatINR(report.financials.monthly_expenses_total)]);
-  }
-
   return (
     <div className="space-y-5">
-      <PageHeader title="Reports" subtitle={business?.name} />
-      {hasPermission('report.view') && (error ? <p role="alert">Unable to load the company report.</p> : !report ? (
+      <PageHeader title="Reports" subtitle={business?.name} actions={hasPermission('report.view') && controls} />
+      {hasPermission('report.view') && (error ? <p role="alert">{error}</p> : !report ? (
         <Loader message="Loading company report…" />
       ) : (
-        <dl className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+        <dl className="grid grid-cols-3 gap-2 sm:gap-3">
           {metrics.map(([label, value]) => (
-            <div key={label} className="p-5 bg-white border border-zinc-200 rounded-xl">
-              <dt className="text-sm font-medium text-zinc-600">{label}</dt>
+            <div key={label} className="p-2.5 sm:p-5 bg-white border border-zinc-200 rounded-xl">
+              <dt className="text-xs sm:text-sm font-medium text-zinc-600 break-words">{label}</dt>
               <dd className="mt-2 text-2xl text-zinc-950 font-semibold tabular-nums">{value}</dd>
             </div>
           ))}
         </dl>
       ))}
+      <MonthlyFinance data={report?.financials} />
       {hasPermission('employee.view_bank') && !hasPermission('attendance.view_reports') && (
         <Link to="/" className="block rounded-xl bg-white border border-zinc-200 p-4 font-semibold">View employee bank details on the dashboard</Link>
       )}

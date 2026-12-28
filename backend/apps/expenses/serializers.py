@@ -30,7 +30,14 @@ class CashTransactionSerializer(serializers.ModelSerializer):
         allow_null=True
     )
 
+    def validate_amount(self, amount):
+        if amount <= 0:
+            raise serializers.ValidationError('Enter a positive amount.')
+        return amount
+
     def to_internal_value(self, data):
+        categories = ExpenseCategory.objects.filter(business=self.context['request'].business)
+        self.fields['category'].queryset = categories
         data = data.copy() if hasattr(data, 'copy') else dict(data)
         cat_val = data.get('category')
         if cat_val:
@@ -38,9 +45,9 @@ class CashTransactionSerializer(serializers.ModelSerializer):
                 uuid.UUID(str(cat_val))
             except (ValueError, TypeError):
                 # If a string code like 'OFFICE_SUPPLIES' is passed, resolve to category UUID or None
-                cat_obj = ExpenseCategory.objects.filter(code__iexact=str(cat_val)).first()
+                cat_obj = categories.filter(code__iexact=str(cat_val)).first()
                 if not cat_obj:
-                    cat_obj = ExpenseCategory.objects.filter(name__icontains=str(cat_val)).first()
+                    cat_obj = categories.filter(name__icontains=str(cat_val)).first()
                 data['category'] = str(cat_obj.id) if cat_obj else None
         else:
             data['category'] = None

@@ -11,7 +11,7 @@ from apps.accounts.services import PermissionService
 from apps.attendance.models import AttendanceRecord
 from apps.attendance.scope import business_zone, workforce_scope
 from apps.employees.models import Employee
-from apps.expenses.models import Expense
+from apps.expenses.finance import company_grants, month_range, monthly_finance, payroll_month
 from apps.payroll.models import PayrollRun
 from common.pagination import SmallResultsSetPagination
 from common.permissions import HasPermission, IsBusinessMember, resolve_business
@@ -174,19 +174,10 @@ class BusinessOverviewView(ReportView):
         if PermissionService.has_permissions(request.user, business, ['attendance.view_reports']):
             groups = today_groups(employees, records, today)
             data['attendance_today'] = {k: groups[k].count() for k in ('present', 'absent', 'on_leave')}
-        # Company finance aggregates are only meaningful for company-wide scope.
-        company_wide = request.user.is_superuser or PermissionService.get_user_scope(request.user, business) == 'BUSINESS'
-        financials = {}
-        if company_wide and not request.query_params.get('branch'):
-            if PermissionService.has_permissions(request.user, business, ['payroll.view']):
-                latest = PayrollRun.objects.filter(business=business).order_by('-period_start').first()
-                financials['monthly_payroll_total'] = latest.total_net if latest else 0
-            if PermissionService.has_permissions(request.user, business, ['expense.view']):
-                financials['monthly_expenses_total'] = Expense.objects.filter(
-                    business=business, date__range=(today.replace(day=1), today),
-                ).aggregate(total=Sum('amount'))['total'] or 0
-        data['financials'] = financials
-        return Response({'success': True, 'data': data})
+        period = month_range(request, business)
+        grants = set() if request.query_params.get('branch') else company_grants(request.user, business)
+        data['financials'] = monthly_finance(business, period, grants) if grants else {}
+        return Response({'success': True, 'data': data}, headers={'Cache-Control': 'private, no-store'})
 
 
 class AttendanceReportView(ReportView):
@@ -214,6 +205,10 @@ class PayrollReportView(ReportView):
         employees, _ = workforce_scope(request, business)
         runs = PayrollRun.objects.filter(business=business)
         scoped = bool(request.query_params.get('branch')) or (not request.user.is_superuser and PermissionService.get_user_scope(request.user, business) != 'BUSINESS')
+        if 'month' in request.query_params and not scoped:
+            period = month_range(request, business)
+            return Response({'success': True, 'data': payroll_month(business, period)},
+                            headers={'Cache-Control': 'private, no-store'})
         if scoped:
             runs = runs.filter(items__employee__in=employees)
         runs = runs.annotate(headcount=Count('items'), gross=Sum('items__gross_salary'), deductions=Sum('items__total_deductions'), net=Sum('items__net_salary'))

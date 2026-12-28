@@ -58,7 +58,12 @@ LOCAL_APPS = [
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
+API_TIMINGS = config('API_TIMINGS', default=False, cast=bool)
+SLOW_QUERY_MS = config('SLOW_QUERY_MS', default=100, cast=int)
+SLOW_REQUEST_MS = config('SLOW_REQUEST_MS', default=500, cast=int)
+
 MIDDLEWARE = [
+    'common.performance.ApiTimingMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',

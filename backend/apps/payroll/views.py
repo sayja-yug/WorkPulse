@@ -1,7 +1,7 @@
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 from common.permissions import HasPermission
-from django.db.models import Count
+from django.db.models import Count, Prefetch, prefetch_related_objects
 from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
@@ -77,6 +77,9 @@ class PayrollRunViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     def calculate(self, request, pk=None):
         payroll_run = self._locked_record('DRAFT', 'REVIEW')
         PayrollService.calculate_payroll_run(payroll_run)
+        prefetch_related_objects([payroll_run], Prefetch(
+            'items', queryset=PayrollItem.objects.select_related('employee').prefetch_related('components')
+        ))
         return Response({'success': True, 'data': PayrollRunSerializer(payroll_run).data})
 
     @action(detail=True, methods=['post'])

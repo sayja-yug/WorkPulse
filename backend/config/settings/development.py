@@ -1,7 +1,10 @@
 """Development settings."""
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa: F401,F403
 
 DEBUG = True
+API_TIMINGS = config('API_TIMINGS', default=True, cast=bool)
 
 try:
     import debug_toolbar  # noqa: F401
@@ -47,7 +50,11 @@ if USE_SQLITE:
             'NAME': BASE_DIR / 'db.sqlite3',
         }
     }
-
+elif DATABASES['default']['HOST'].lower() not in {'localhost', '127.0.0.1', '::1'}:
+    raise ImproperlyConfigured(
+        'Development refuses remote databases. Set USE_SQLITE=True in your shell '
+        'or configure a loopback PostgreSQL server.'
+    )
 
 LOGGING['loggers']['apps']['level'] = 'DEBUG'  # noqa: F405
 

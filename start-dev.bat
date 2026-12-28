@@ -5,7 +5,7 @@ echo Starting WorkPulse Workforce SaaS Development Servers
 echo ==========================================================
 
 echo [1/2] Starting Django REST Backend on http://localhost:8000 ...
-start "WorkPulse Backend (Django)" cmd /k "cd backend && call venv\Scripts\activate.bat && python manage.py runserver 8000"
+start "WorkPulse Backend (Django)" cmd /k "cd backend && call venv\Scripts\activate.bat && set DJANGO_SETTINGS_MODULE=config.settings.development&& set USE_SQLITE=True&& python manage.py runserver 8000"
 
 timeout /t 2 /nobreak >nul
 

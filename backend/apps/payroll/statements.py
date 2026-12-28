@@ -32,7 +32,9 @@ def monthly_statements(records, business, periods):
     employee_ids = {pk for pk, month in periods}
     rates = EmployeeSalaryStructure.objects.filter(
         business=business, employee_id=OuterRef('pk'), is_current=True)
-    staff = Employee.objects.filter(business=business, pk__in=employee_ids).annotate(
+    staff = Employee.objects.filter(business=business, pk__in=employee_ids).only(
+        'employee_code', 'first_name', 'last_name'
+    ).annotate(
         rate=Subquery(rates.values('base_salary')[:1])).in_bulk()
     advances = PayrollService.advance_deductions(business, employee_ids)
     by_month = defaultdict(list)
@@ -43,9 +45,12 @@ def monthly_statements(records, business, periods):
         end = month.replace(day=monthrange(month.year, month.month)[1])
         selected |= Q(employee_id__in=ids, date__range=(month, min(end, today)))
     grouped = defaultdict(list)
-    for rec in records.filter(selected).only(
-            'employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out'
-    ).order_by('date'):
+    # Monthly summaries are read-only. Avoid constructing a deferred model for every day.
+    rows = records.filter(selected).order_by('date').values_list(
+        'employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out',
+        named=True,
+    )
+    for rec in rows.iterator(chunk_size=1000):
         grouped[rec.employee_id, rec.date.replace(day=1)].append(rec)
 
     results = []

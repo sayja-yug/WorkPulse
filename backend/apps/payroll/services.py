@@ -1,5 +1,6 @@
 from decimal import Decimal
 from django.db import transaction
+from django.db.models import OuterRef, Prefetch, Subquery
 from django.utils import timezone
 from apps.employees.models import Employee
 from apps.attendance.models import AttendanceRecord
@@ -135,13 +136,32 @@ class PayrollService:
         total_days_in_period = Decimal(str(max(1, period_days)))
 
         advance_totals = cls.advance_deductions(business, employees.values('pk'))
-        for emp in employees:
-            salary_struct = EmployeeSalaryStructure.objects.filter(
-                employee=emp,
-                is_current=True
-            ).first()
+        current_rate = EmployeeSalaryStructure.objects.filter(
+            business=business, employee_id=OuterRef('pk'), is_current=True
+        ).values('base_salary')[:1]
+        period_records = AttendanceRecord.objects.filter(
+            business=business, date__range=(payroll_run.period_start, payroll_run.period_end)
+        ).only('employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out').order_by()
+        staff = employees.only('salary_type').annotate(
+            current_rate=Subquery(current_rate)
+        ).prefetch_related(Prefetch('attendance_records', queryset=period_records, to_attr='period_records'))
 
-            base_salary = salary_struct.base_salary if salary_struct else (
+        # Both models use UUIDs allocated before insertion. Insert parents before components
+        # and keep the entire recalculation inside the existing transaction.
+        items, components = [], []
+
+        def add_component(**fields):
+            components.append(PayrollItemComponent(**fields))
+
+        def flush():
+            if items:
+                PayrollItem.objects.bulk_create(items, batch_size=200)
+                PayrollItemComponent.objects.bulk_create(components, batch_size=500)
+                items.clear()
+                components.clear()
+
+        for emp in staff.iterator(chunk_size=200):
+            base_salary = emp.current_rate if emp.current_rate is not None else (
                 Decimal('0') if emp.salary_type == 'HOURLY' else Decimal('30000.00')
             )
 
@@ -162,13 +182,7 @@ class PayrollService:
                 daily_rate = (base_salary / total_days_in_period).quantize(Decimal('0.01'))
                 hourly_rate = (daily_rate / effective_daily_hours).quantize(Decimal('0.01'))
 
-            # Fetch monthly attendance records
-            att_records = AttendanceRecord.objects.filter(
-                employee=emp, business=business,
-                date__gte=payroll_run.period_start,
-                date__lte=payroll_run.period_end
-            )
-
+            att_records = emp.period_records
             total_overtime_hours = Decimal('0.00')
             total_shortfall_hours = Decimal('0.00')
             unpaid_leave_days = Decimal('0.00')
@@ -181,7 +195,7 @@ class PayrollService:
                 total_overtime_hours = wages['overtime']
                 paid_leave_days = sum(r.status == 'PAID_LEAVE' for r in att_records)
                 unpaid_leave_days = sum(r.status in ('UNPAID_LEAVE', 'ABSENT') for r in att_records)
-            elif att_records.exists():
+            elif att_records:
                 for rec in att_records:
                     if rec.status == AttendanceRecord.Status.PRESENT:
                         present_days += Decimal('1.0')
@@ -260,7 +274,7 @@ class PayrollService:
             total_emp_deductions = (pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction + advance_deduction).quantize(Decimal('0.01'))
             net_salary = max(Decimal('0.00'), (gross_salary - total_emp_deductions).quantize(Decimal('0.01')))
 
-            item = PayrollItem.objects.create(
+            item = PayrollItem(
                 payroll_run=payroll_run,
                 employee=emp,
                 working_days=total_days_in_period,
@@ -274,8 +288,10 @@ class PayrollService:
                 status=PayrollItem.Status.CALCULATED
             )
 
+            items.append(item)
+
             # Record item components
-            PayrollItemComponent.objects.create(
+            add_component(
                 payroll_item=item,
                 component_name=basic_component_name,
                 component_type=SalaryComponent.Type.EARNING,
@@ -284,7 +300,7 @@ class PayrollService:
             )
 
             if overtime_pay > Decimal('0.00'):
-                PayrollItemComponent.objects.create(
+                add_component(
                     payroll_item=item,
                     component_name=f'Overtime Pay ({total_overtime_hours} hrs @ {overtime_multiplier}x)',
                     component_type=SalaryComponent.Type.EARNING,
@@ -296,7 +312,7 @@ class PayrollService:
                     }
                 )
 
-            PayrollItemComponent.objects.create(
+            add_component(
                 payroll_item=item,
                 component_name='Provident Fund (PF - 12%)',
                 component_type=SalaryComponent.Type.DEDUCTION,
@@ -304,7 +320,7 @@ class PayrollService:
                 calculation_details={'rate': 0.12}
             )
 
-            PayrollItemComponent.objects.create(
+            add_component(
                 payroll_item=item,
                 component_name='Professional Tax & TDS (5%)',
                 component_type=SalaryComponent.Type.DEDUCTION,
@@ -313,7 +329,7 @@ class PayrollService:
             )
 
             if shortfall_deduction > Decimal('0.00'):
-                PayrollItemComponent.objects.create(
+                add_component(
                     payroll_item=item,
                     component_name=f'Work Hour Shortfall Cut ({total_shortfall_hours} hrs deficit)',
                     component_type=SalaryComponent.Type.DEDUCTION,
@@ -325,7 +341,7 @@ class PayrollService:
                 )
 
             if unpaid_leave_deduction > Decimal('0.00'):
-                PayrollItemComponent.objects.create(
+                add_component(
                     payroll_item=item,
                     component_name=f'Unpaid Leave / Absent Cut ({unpaid_leave_days} days)',
                     component_type=SalaryComponent.Type.DEDUCTION,
@@ -337,7 +353,7 @@ class PayrollService:
                 )
 
             if advance_deduction > Decimal('0.00'):
-                PayrollItemComponent.objects.create(
+                add_component(
                     payroll_item=item,
                     component_name='Salary Advance Recovery',
                     component_type=SalaryComponent.Type.DEDUCTION,
@@ -348,6 +364,10 @@ class PayrollService:
             total_gross += gross_salary
             total_deductions += total_emp_deductions
             total_net += net_salary
+            if len(items) >= 200:
+                flush()
+
+        flush()
 
         payroll_run.total_gross = total_gross
         payroll_run.total_deductions = total_deductions

@@ -162,18 +162,29 @@ class BusinessOverviewView(ReportView):
     required_permissions = ['report.view']
 
     def get(self, request):
-        business = resolve_business(request)
+        business = request.business
         employees, branches = workforce_scope(request, business)
-        today = timezone.localdate(timezone=business_zone(business))
-        records = AttendanceRecord.objects.filter(business=business, employee__in=employees)
-        data = {
-            'branches_count': branches.count(),
-            'departments_count': employees.exclude(department_id=None).values('department_id').distinct().count(),
-            'total_employees': employees.count(), 'active_employees': employees.filter(status=Employee.Status.ACTIVE).count(),
+        counts = {
+            'departments_count': Count('department_id', distinct=True),
+            'total_employees': Count('pk'),
+            'active_employees': Count('pk', filter=Q(status=Employee.Status.ACTIVE)),
         }
-        if PermissionService.has_permissions(request.user, business, ['attendance.view_reports']):
-            groups = today_groups(employees, records, today)
-            data['attendance_today'] = {k: groups[k].count() for k in ('present', 'absent', 'on_leave')}
+        show_attendance = PermissionService.has_permissions(request.user, business, ['attendance.view_reports'])
+        if show_attendance:
+            today = timezone.localdate(timezone=business_zone(business))
+            marked = AttendanceRecord.objects.filter(business=business, date=today)
+            active = Q(status=Employee.Status.ACTIVE)
+            counts.update(
+                present=Count('pk', filter=active & Q(pk__in=marked.filter(status__in=PRESENT).values('employee_id'))),
+                on_leave=Count('pk', filter=active & Q(pk__in=marked.filter(status__in=LEAVE).values('employee_id'))),
+            )
+        data = employees.aggregate(**counts)
+        data['branches_count'] = branches.count()
+        if show_attendance:
+            present, leave = data.pop('present'), data.pop('on_leave')
+            data['attendance_today'] = {
+                'present': present, 'on_leave': leave, 'absent': data['active_employees'] - present - leave,
+            }
         period = month_range(request, business)
         grants = set() if request.query_params.get('branch') else company_grants(request.user, business)
         data['financials'] = monthly_finance(business, period, grants) if grants else {}

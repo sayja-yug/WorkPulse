@@ -110,3 +110,20 @@ def test_missing_punch_and_employment_status(workspace):
     response = client.post('/api/v1/attendance/punch-employee/', {'employee_id': emp.pk, 'action': 'IN'})
     assert response.status_code == 400
     assert AttendanceRecord.objects.get(pk=record.pk).check_in is None
+
+
+def test_overview_counts_match_scoped_attendance(workspace):
+    client, company, membership, north, south, empty, employee, today = workspace
+    Permission.objects.get_or_create(code='report.view', defaults={'name': 'Reports', 'module': 'report'})
+    membership.granted_permissions.append('report.view')
+    membership.save()
+    url = '/api/v1/reports/overview/'
+    summary = client.get(url).json()['data']
+    assert summary['active_employees'] == 4
+    assert summary['attendance_today'] == {'present': 2, 'absent': 1, 'on_leave': 1}
+    Employee.objects.filter(pk=employee.pk).update(status='INACTIVE')
+    branch = client.get(url, {'branch': str(north.pk)}).json()['data']
+    assert (branch['total_employees'], branch['active_employees']) == (2, 1)
+    assert branch['attendance_today'] == {'present': 0, 'absent': 1, 'on_leave': 0}
+    assert branch['financials'] == {}
+    assert client.get(url, {'branch': str(empty.pk)}).json()['data']['active_employees'] == 0

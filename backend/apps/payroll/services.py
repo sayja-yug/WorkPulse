@@ -9,6 +9,7 @@ from apps.attendance.scope import business_zone
 from apps.notifications.services import notify_employee
 from apps.employees.models import Employee
 from apps.attendance.models import AttendanceCorrection, AttendanceRecord
+from apps.attendance.services import AttendanceService
 from apps.advances.models import Advance
 from apps.leaves.models import LeaveRequest
 from .models import (
@@ -109,12 +110,9 @@ class PayrollService:
             excused = getattr(rec, 'half_leave', False) or (half_dates and rec.date in half_dates)
             fraction = Decimal('0.5') if rec.status == 'HALF_DAY' or excused else Decimal('1')
             days += fraction
-            hours = rec.working_hours or Decimal('0')
+            hours = AttendanceService.record_hours(rec)
             if hours <= 0:
-                if rec.check_in and rec.check_out and rec.check_out > rec.check_in:
-                    seconds = (rec.check_out - rec.check_in).total_seconds()
-                    hours = (Decimal(str(seconds)) / 3600).quantize(Decimal('0.01'))
-                elif rec.source == 'MANUAL' and not rec.check_in and not rec.check_out:
+                if rec.source == 'MANUAL' and not rec.check_in and not rec.check_out:
                     hours = standard * fraction
                     assumed += 1
                 else:
@@ -288,10 +286,7 @@ class PayrollService:
                 for rec in att_records:
                     if rec.status == AttendanceRecord.Status.PRESENT:
                         present_days += half if rec.date in halves else Decimal('1.0')
-                        hrs = Decimal(str(rec.working_hours or 0.0))
-                        if hrs == Decimal('0.00') and rec.check_in and rec.check_out:
-                            diff = (rec.check_out - rec.check_in).total_seconds() / 3600.0
-                            hrs = Decimal(str(round(diff, 2)))
+                        hrs = AttendanceService.record_hours(rec)
 
                         if hrs > Decimal('0.00'):
                             if hrs > standard_daily_hours:
@@ -302,7 +297,7 @@ class PayrollService:
 
                     elif rec.status == AttendanceRecord.Status.HALF_DAY:
                         present_days += Decimal('0.5')
-                        hrs = Decimal(str(rec.working_hours or 0.0))
+                        hrs = AttendanceService.record_hours(rec)
                         target = (standard_daily_hours / Decimal('2.0')).quantize(Decimal('0.01'))
                         if hrs > target:
                             total_overtime_hours += (hrs - target)

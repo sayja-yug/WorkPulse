@@ -17,14 +17,7 @@ DAY_FIELDS = ('employee_id', 'date', 'check_in', 'check_out', 'working_hours', '
 
 def recorded_hours(record):
     """Only recorded work counts here. Estimated manual days belong to payroll."""
-    if not record or record.status not in ('PRESENT', 'HALF_DAY', 'ON_DUTY'):
-        return Decimal('0')
-    if record.working_hours and record.working_hours > 0:
-        return record.working_hours
-    if record.check_in and record.check_out and record.check_out > record.check_in:
-        seconds = (record.check_out - record.check_in).total_seconds()
-        return (Decimal(str(seconds)) / 3600).quantize(Decimal('0.01'))
-    return Decimal('0')
+    return AttendanceService.record_hours(record)
 
 
 def roster_row(employee, record, day, today, can_mark, business):

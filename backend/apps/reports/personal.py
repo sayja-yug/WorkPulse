@@ -59,10 +59,11 @@ class PersonalOverviewView(PrivateResponseMixin, APIView):
                     current = latest
 
                 def punch_row(record):
+                    hours = AttendanceService.record_hours(record)
                     return {
                         'date': record.date, 'status': record.get_status_display(),
                         'in': record.check_in, 'out': record.check_out,
-                        'hours': record.working_hours if record.check_in and record.check_out else None,
+                        'hours': hours if hours > 0 or (record.check_in and record.check_out) else None,
                     }
 
                 data['can_punch'] = ('attendance.mark_own' in grants

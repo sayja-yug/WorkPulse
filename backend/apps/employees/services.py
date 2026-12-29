@@ -137,19 +137,14 @@ class EmployeeService:
             except Exception:
                 pass
 
-        # Optional Shift Assignment creation
         if shift_id:
-            try:
-                from apps.shifts.models import Shift, ShiftAssignment
-                shift = Shift.objects.filter(id=shift_id, business=business).first()
-                if shift:
-                    ShiftAssignment.objects.create(
-                        employee=employee,
-                        shift=shift,
-                        effective_from=employee.joining_date or timezone.now().date(),
-                    )
-            except Exception:
-                pass
+            from rest_framework.exceptions import ValidationError
+            from apps.shifts.models import Shift
+            from apps.shifts.services import set_shift
+            shift = Shift.objects.filter(id=shift_id, business=business, is_active=True).first()
+            if not shift:
+                raise ValidationError({'shift_id': 'Choose an active shift in this company.'})
+            set_shift(employee, shift, employee.joining_date or business_today(business), created_by)
 
         # Log employment history
         EmploymentHistory.objects.create(

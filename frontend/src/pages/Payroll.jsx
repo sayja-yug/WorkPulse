@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { HourlyStatements } from '../components/employees/HourlyStatements';
 import api from '../api/client';
+import { payrollDate, payrollError } from '../api/payroll';
 import { usePermissions } from '../hooks/usePermissions';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
@@ -48,6 +49,8 @@ import { Select } from '../components/ui/Select';
 import { Switch } from '../components/ui/Switch';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
+import { Pagination } from '../components/ui/Pagination';
+import { usePayrollPage } from '../hooks/usePayrollPage';
 import { Loader } from '../components/ui/Loader';
 import { formatINR, formatDate } from '../utils/formatters';
 import { HelpButton } from '../components/ui/HelpButton';
@@ -57,15 +60,31 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+function PayrollError({ retry }) {
+  return <p role="alert" className="p-5 text-sm">Could not load payroll records.{' '}
+    <button type="button" className="underline" onClick={retry}>Retry</button></p>;
+}
+
 export const Payroll = () => {
+  const { business, user, roles, permissions } = useAuth();
+  return <WorkspacePayroll key={JSON.stringify([business?.id, user?.id, roles, permissions])} />;
+};
+
+const WorkspacePayroll = () => {
   const { isAuditor, canManagePayroll, canApprovePayroll, hasPermission, user } = usePermissions();
   const { business } = useAuth();
   const isEmployee = !hasPermission('payroll.view');
   const { toast, confirm } = useNotification();
 
-  const [runs, setRuns] = useState([]);
-  const [payslips, setPayslips] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cycles = usePayrollPage('/payroll/runs/', business?.id, !isEmployee);
+  const issued = usePayrollPage('/payroll/payslips/', business?.id);
+  const runs = cycles.rows;
+  const payslips = issued.rows;
+  const companyAccess = !isEmployee && !cycles.forbidden;
+  const fetchData = () => {
+    cycles.refresh();
+    issued.refresh();
+  };
   const [activeTab, setActiveTab] = useState(isEmployee ? 'payslips' : 'runs');
 
   // Modals
@@ -156,14 +175,14 @@ export const Payroll = () => {
   };
 
   // New Payroll Form State
-  const now = new Date();
-  const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+  const [today] = useState(() => payrollDate(business?.timezone));
+  const [selectedMonth, setSelectedMonth] = useState(Number(today.slice(5, 7)) - 1);
+  const [selectedYear, setSelectedYear] = useState(Number(today.slice(0, 4)));
   const [processingPayroll, setProcessingPayroll] = useState(false);
 
   // Disbursement Form State
   const [paymentMode, setPaymentMode] = useState('BANK_TRANSFER');
-  const [paymentDate, setPaymentDate] = useState(now.toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState(today);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [disbursing, setDisbursing] = useState(false);
 
@@ -176,51 +195,25 @@ export const Payroll = () => {
     enable_shortfall_deduction: true,
     enable_unpaid_leave_deduction: true,
   });
+  const [policyReady, setPolicyReady] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policySuccessMsg, setPolicySuccessMsg] = useState('');
 
-  const fetchPolicy = async () => {
-    try {
-      const res = await api.get('/payroll/runs/policy/');
-      if (res.data?.data) {
-        setPolicy(res.data.data);
-      }
-    } catch (err) {
-      console.warn('Could not load company payroll policy', err);
-    }
-  };
-
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      if (isEmployee) {
-        const payslipsRes = await api.get('/payroll/payslips/');
-        const pList = payslipsRes.data?.data || payslipsRes.data?.results || payslipsRes.data || [];
-        setPayslips(Array.isArray(pList) ? pList : pList.results || []);
-        setActiveTab('payslips');
-      } else {
-        const [runsRes, payslipsRes] = await Promise.all([
-          api.get('/payroll/runs/'),
-          api.get('/payroll/payslips/'),
-        ]);
-        const rList = runsRes.data?.data || runsRes.data?.results || runsRes.data || [];
-        setRuns(Array.isArray(rList) ? rList : rList.results || []);
-
-        const pList = payslipsRes.data?.data || payslipsRes.data?.results || payslipsRes.data || [];
-        setPayslips(Array.isArray(pList) ? pList : pList.results || []);
-
-        fetchPolicy();
-      }
-    } catch (err) {
-      console.error('Failed to load payroll data', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchData();
-  }, [isEmployee, business?.id]);
+    if (!companyAccess) return;
+    const controller = new AbortController();
+    api.get('/payroll/runs/policy/', { businessId: business?.id, signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted && data.data) {
+          setPolicy(data.data);
+          setPolicyReady(true);
+        }
+      })
+      .catch(err => {
+        if (!controller.signal.aborted && err.response?.status !== 403) toast.error('Could not load payroll policy.');
+      });
+    return () => controller.abort();
+  }, [business?.id, companyAccess]);
 
   // Step 1 & 2: Process & Generate New Monthly Payroll Cycle
   const handleInitiatePayroll = async (e) => {
@@ -247,11 +240,11 @@ export const Payroll = () => {
 
       setShowProcessModal(false);
       setActiveTab('runs');
-      await fetchData();
+      cycles.setPage(1);
+      fetchData();
       toast.success(`Payroll cycle for ${monthName} ${selectedYear} computed with company rules!`);
     } catch (err) {
-      const msg = err.response?.data?.error?.message || err.response?.data?.detail || err.message || 'Payroll initiation failed';
-      toast.error(msg);
+      toast.error(payrollError(err, 'Payroll initiation failed'));
     } finally {
       setProcessingPayroll(false);
     }
@@ -264,7 +257,7 @@ export const Payroll = () => {
       toast.success('Payroll calculation updated with current company work hour & overtime rules!');
       fetchData();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Calculation failed');
+      toast.error(payrollError(err, 'Calculation failed'));
     }
   };
 
@@ -283,10 +276,11 @@ export const Payroll = () => {
       await api.post(`/payroll/runs/${id}/approve/`);
       refreshStatements(v => v + 1);
       setActiveTab('payslips');
+      issued.setPage(1);
       toast.success('Payroll approved! Official payslips generated for all staff.');
       fetchData();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Approval failed');
+      toast.error(payrollError(err, 'Approval failed'));
     }
   };
 
@@ -305,10 +299,10 @@ export const Payroll = () => {
 
       const data = res.data?.data;
       setDisburseRun(null);
-      await fetchData();
+      fetchData();
       toast.success(data?.message || 'Salaries successfully disbursed! Payment records recorded in organization ledger.');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Disbursement failed');
+      toast.error(payrollError(err, 'Disbursement failed'));
     } finally {
       setDisbursing(false);
     }
@@ -317,6 +311,7 @@ export const Payroll = () => {
   // Save Company Payroll & Overtime Rules Policy
   const handleSavePolicy = async (e) => {
     e.preventDefault();
+    if (!policyReady) return;
     try {
       setSavingPolicy(true);
       setPolicySuccessMsg('');
@@ -329,7 +324,7 @@ export const Payroll = () => {
       setPolicySuccessMsg('Company rules saved! Future and recalculated payroll runs will strictly apply these thresholds.');
       setTimeout(() => setPolicySuccessMsg(''), 6000);
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Failed to save company policy rules');
+      toast.error(payrollError(err, 'Failed to save company policy rules'));
     } finally {
       setSavingPolicy(false);
     }
@@ -395,16 +390,18 @@ export const Payroll = () => {
                     ? 'Official payslips, overtime compensation, and itemized wage deductions'
                     : 'Rule-driven monthly payroll with automated overtime, shortfall cuts, and statutory PF/TDS'}
                 </span>
+                {companyAccess && policyReady && <>
                 <span className="hidden sm:inline text-zinc-300">&bull;</span>
                 <span>
                   Quota: <strong className="text-zinc-800 font-bold">{policy.standard_daily_hours}h/day ({policy.standard_weekly_hours}h/wk)</strong>
                 </span>
+                </>}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
-            {canManagePayroll && !isEmployee && (
+            {canManagePayroll && companyAccess && (
               <Button
                 variant="primary"
                 size="sm"
@@ -430,36 +427,36 @@ export const Payroll = () => {
         </div>
 
         {/* Quick Enterprise Metrics Strip */}
-        {!isEmployee && (
+        {companyAccess && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-5 border-t border-zinc-100">
             <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
               <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Payroll Cycles</span>
-              <span className="text-sm font-black text-zinc-950 mt-0.5 block">{runs.length} Cycles</span>
+              <span className="text-sm font-black text-zinc-950 mt-0.5 block">{cycles.count ?? '...'} Cycles</span>
             </div>
             <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
               <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Official payslips</span>
-              <span className="text-sm font-black text-zinc-950 mt-0.5 block">{payslips.length} Payslips</span>
+              <span className="text-sm font-black text-zinc-950 mt-0.5 block">{issued.count ?? '...'} Payslips</span>
             </div>
             <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
               <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Overtime Multiplier</span>
               <span className="text-sm font-black text-zinc-950 mt-0.5 block">
-                {policy.enable_overtime ? `${policy.overtime_multiplier}x Active` : 'Disabled'}
+                {!policyReady ? '...' : policy.enable_overtime ? `${policy.overtime_multiplier}x Active` : 'Disabled'}
               </span>
             </div>
             <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
               <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Shortfall Deductions</span>
               <span className="text-sm font-black text-zinc-950 mt-0.5 block">
-                {policy.enable_shortfall_deduction ? 'Automated Cut Active' : 'Disabled'}
+                {!policyReady ? '...' : policy.enable_shortfall_deduction ? 'Automated Cut Active' : 'Disabled'}
               </span>
             </div>
           </div>
         )}
       </div>
 
-      {(isEmployee || activeTab !== 'rules') && (
+      {(!companyAccess || activeTab !== 'rules') && (
         <HourlyStatements key={business?.id} company={business?.name} own={isEmployee}
           refresh={statementVersion}
-          onProcess={!isEmployee && canManagePayroll ? period => {
+          onProcess={companyAccess && canManagePayroll ? period => {
             const [year, month] = period.split('-').map(Number);
             setSelectedYear(year);
             setSelectedMonth(month - 1);
@@ -469,7 +466,7 @@ export const Payroll = () => {
       )}
 
       {/* 2. Structured Tab Bar */}
-      {!isEmployee && (
+      {companyAccess && (
         <div className="flex items-center gap-1 border-b border-zinc-200 overflow-x-auto no-scrollbar pb-px">
           <button
             type="button"
@@ -485,7 +482,7 @@ export const Payroll = () => {
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               activeTab === 'runs' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-600'
             }`}>
-              {runs.length}
+              {cycles.count ?? '...'}
             </span>
           </button>
 
@@ -503,7 +500,7 @@ export const Payroll = () => {
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               activeTab === 'payslips' ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-600'
             }`}>
-              {payslips.length}
+              {issued.count ?? '...'}
             </span>
           </button>
 
@@ -525,12 +522,12 @@ export const Payroll = () => {
       )}
 
       {/* TAB 1: PAYROLL RUNS */}
-      {!isEmployee && activeTab === 'runs' && (
+      {companyAccess && activeTab === 'runs' && (
         <div className="space-y-4">
           <Card>
             <CardHeader className="justify-between">
               <div>
-                <CardTitle>Payroll Processing Cycles ({runs.length})</CardTitle>
+                <CardTitle>Payroll Processing Cycles ({cycles.count ?? '...'})</CardTitle>
                 <CardDescription>Monthly salary runs, automated computation stages, and disbursement records</CardDescription>
               </div>
               {canManagePayroll && (
@@ -545,7 +542,7 @@ export const Payroll = () => {
               )}
             </CardHeader>
 
-            {loading ? (
+            {cycles.error ? <PayrollError retry={cycles.refresh} /> : cycles.loading ? (
               <Loader message="Loading payroll cycles..." />
             ) : runs.length === 0 ? (
               <div className="p-12 text-center text-zinc-500 text-xs space-y-3">
@@ -641,12 +638,13 @@ export const Payroll = () => {
                 </table>
               </div>
             )}
+            {cycles.pagination && <Pagination {...cycles.pagination} />}
           </Card>
         </div>
       )}
 
       {/* TAB 2: COMPANY WORK HOURS & OVERTIME RULES (2-Column Structured Enterprise Design) */}
-      {!isEmployee && activeTab === 'rules' && (
+      {companyAccess && activeTab === 'rules' && (
         <form onSubmit={handleSavePolicy} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Configuration Columns (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -824,7 +822,8 @@ export const Payroll = () => {
                   type="submit"
                   variant="primary"
                   size="sm"
-                  loading={savingPolicy}
+                  disabled={!policyReady}
+                  isLoading={savingPolicy}
                   leftIcon={Check}
                 >
                   Save Company Payroll Rules
@@ -943,21 +942,21 @@ export const Payroll = () => {
       )}
 
       {/* TAB 3: GENERATED PAYSLIPS */}
-      {(isEmployee || activeTab === 'payslips') && (
+      {(!companyAccess || activeTab === 'payslips') && (
         <Card>
           <CardHeader className="justify-between">
             <div>
-              <CardTitle>{isEmployee ? 'My Issued Payslips' : `Generated Staff Payslips (${payslips.length})`}</CardTitle>
+              <CardTitle>{isEmployee ? 'My Issued Payslips' : `Generated Staff Payslips (${issued.count ?? '...'})`}</CardTitle>
               <CardDescription>
                 Click &ldquo;Details&rdquo; on any statement to view itemized overtime earnings and salary cuts
               </CardDescription>
             </div>
             <span className="text-xs font-bold text-zinc-700 bg-zinc-100 px-2.5 py-1 rounded-full border border-zinc-200">
-              {payslips.length} Statements
+              {issued.count ?? '...'} Statements
             </span>
           </CardHeader>
 
-          {loading ? (
+          {issued.error ? <PayrollError retry={issued.refresh} /> : issued.loading ? (
             <Loader message="Loading payslip statements..." />
           ) : payslips.length === 0 ? (
             <div className="p-12 text-center text-zinc-500 text-xs space-y-2">
@@ -1069,6 +1068,7 @@ export const Payroll = () => {
               </table>
             </div>
           )}
+          {issued.pagination && <Pagination {...issued.pagination} />}
         </Card>
       )}
 
@@ -1079,7 +1079,7 @@ export const Payroll = () => {
             <Select label="Payroll month" value={selectedMonth} onChange={e => setSelectedMonth(Number(e.target.value))}>
               {MONTH_NAMES.map((name, i) => <option key={name} value={i}>{name}</option>)}
             </Select>
-            <Input label="Payroll year" type="number" required min={1900} max={now.getFullYear() + 1}
+            <Input label="Payroll year" type="number" required min={1900} max={Number(today.slice(0, 4)) + 1}
               value={selectedYear || ''} onChange={e => setSelectedYear(Number(e.target.value))} />
           </div>
           <p>Calculate {MONTH_NAMES[selectedMonth]} {selectedYear} for the whole company using saved attendance, payroll rules and advance balances.</p>
@@ -1153,7 +1153,7 @@ export const Payroll = () => {
                 type="submit"
                 variant="primary"
                 size="sm"
-                loading={disbursing}
+                isLoading={disbursing}
                 leftIcon={Send}
               >
                 Confirm &amp; Disburse Funds

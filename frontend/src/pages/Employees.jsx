@@ -48,6 +48,7 @@ import { HelpButton } from '../components/ui/HelpButton';
 import { Button } from '../components/ui/Button';
 
 const INITIAL_FORM = () => ({
+  employee_code: undefined,
   first_name: '',
   last_name: '',
   gender: 'PREFER_NOT_TO_SAY',
@@ -124,7 +125,9 @@ export const Employees = () => {
   // Form Submissions
   const [submitting, setSubmitting] = useState(false);
   const [formData, setFormData] = useState(INITIAL_FORM);
-  const [editFormData, setEditFormData] = useState({});
+  const [editFormData, setEditFormData] = useState(
+    /** @type {Partial<ReturnType<typeof INITIAL_FORM> & {status: string}>} */ ({})
+  );
   const [importing, setImporting] = useState(false);
   const [importFile, setImportFile] = useState(null);
   const [importResult, setImportResult] = useState(null);

@@ -1,8 +1,10 @@
 """Serializers for the accounts app."""
-from django.contrib.auth import authenticate
+from django.contrib.auth.models import update_last_login
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.serializers import TokenObtainSerializer
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Invitation, Permission, Role, RolePermission, User, UserRole
 
@@ -19,23 +21,26 @@ class UserSerializer(serializers.ModelSerializer):
         from .services import PermissionService
         if obj.is_superuser:
             return 'SUPER_ADMIN'
-        if obj.active_business:
+        if 'roles' in self.context:
+            return next(iter(self.context['roles']), 'EMPLOYEE')
+        if obj.active_business_id:
             roles = PermissionService.get_user_roles(obj, obj.active_business)
             if roles:
                 return roles[0]
-        fallback_role = obj.user_roles.values_list('role__code', flat=True).first()
-        if fallback_role:
-            return fallback_role
         return 'EMPLOYEE'
 
     def get_assigned_branch(self, obj):
         from .services import PermissionService
+        if 'assigned_branch' in self.context:
+            return self.context['assigned_branch']
         if not obj.active_business_id:
             return None
         return PermissionService.get_assigned_branch(obj, obj.active_business)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if 'active_business_id' in self.context:
+            data['active_business'] = self.context['active_business_id']
         branch = data['assigned_branch']
         data['branch_id'] = branch['id'] if branch else None
         data['branch_name'] = branch['name'] if branch else None
@@ -95,8 +100,9 @@ class ResetPasswordSerializer(serializers.Serializer):
         return data
 
 
-class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+class CustomTokenObtainPairSerializer(TokenObtainSerializer):
     """Custom JWT token serializer that validates company tenancy and attaches user info."""
+    token_class = RefreshToken
     business_id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
     @classmethod
@@ -111,55 +117,34 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             token['active_business_id'] = str(user.active_business_id)
         return token
 
+    def validate_business_id(self, value):
+        if not value or value == 'PLATFORM_ADMIN':
+            return value
+        return serializers.UUIDField().run_validation(value)
+
     def validate(self, attrs):
+        from .session import session_data
+
         business_id = attrs.pop('business_id', None)
-        data = super().validate(attrs)
+        # Use Simple JWT authentication, but issue credentials only after
+        # validating the requested company and resolving its current grants.
+        super().validate(attrs)
         user = self.user
-
-        # Company-specific validation logic
-        if business_id and business_id != 'PLATFORM_ADMIN':
-            from apps.businesses.models import Business
-            selected_biz = Business.objects.filter(id=business_id, is_active=True).first()
-            if not selected_biz:
-                raise serializers.ValidationError({
-                    'detail': 'The selected organization is either invalid or inactive.'
-                })
-
-            has_membership = user.business_memberships.filter(business=selected_biz, is_active=True).exists()
-
-            # Super admins can log in to any tenant
-            if not (user.is_superuser or has_membership):
-                raise serializers.ValidationError({
-                    'detail': f"Access Denied: Your account ({user.email}) is not registered with '{selected_biz.name}'. Employees can only log in to their registered organization."
-                })
-
-            user.active_business = selected_biz
+        session = session_data(user, business_id, login=True)
+        if user.active_business_id != session['active_business_id']:
+            user.active_business_id = session['active_business_id']
             user.save(update_fields=['active_business'])
-        elif business_id == 'PLATFORM_ADMIN':
-            is_platform = user.is_superuser or user.user_roles.filter(role__is_active=True, role__is_system=True,
-                role__code__in=['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN']
-            ).exists()
-            if not is_platform:
-                raise serializers.ValidationError({
-                    'detail': 'Access Denied: This account does not possess platform governance privileges.'
-                })
-        else:
-            # If no business_id explicitly selected, automatically link to user's registered organization
-            if not user.is_superuser and not user.active_business:
-                first_biz = user.business_memberships.filter(is_active=True, business__is_active=True).first()
-                if first_biz:
-                    user.active_business = first_biz.business
-                    user.save(update_fields=['active_business'])
-                else:
-                    emp = user.employee_profiles.filter(status='ACTIVE', business__is_active=True).first()
-                    if emp:
-                        user.active_business = emp.business
-                        user.save(update_fields=['active_business'])
+        refresh = self.get_token(user)
+        if api_settings.UPDATE_LAST_LOGIN:
+            update_last_login(None, user)
+            session['user']['last_login'] = user.last_login
 
-        # Include user info and active business id in response
-        data['user'] = UserSerializer(user).data
+        data = {'refresh': str(refresh), 'access': str(refresh.access_token), 'user': session['user']}
         if user.active_business_id:
             data['active_business_id'] = str(user.active_business_id)
+        request = self.context.get('request')
+        if request and request.query_params.get('include') == 'session':
+            data.update(session)
         return data
 
 

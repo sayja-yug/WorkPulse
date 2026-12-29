@@ -1,6 +1,11 @@
 import React, { forwardRef } from 'react';
 
-export const Table = forwardRef(({
+export const Table = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'table'> & {containerClassName?: string}} props
+ * @param {React.ForwardedRef<React.ElementRef<'table'>>} ref
+ */
+({
   children,
   className = '',
   containerClassName = '',
@@ -20,7 +25,12 @@ export const Table = forwardRef(({
 });
 Table.displayName = 'Table';
 
-export const TableHeader = forwardRef(({
+export const TableHeader = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'thead'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'thead'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -37,7 +47,12 @@ export const TableHeader = forwardRef(({
 });
 TableHeader.displayName = 'TableHeader';
 
-export const TableBody = forwardRef(({
+export const TableBody = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'tbody'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'tbody'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -54,7 +69,12 @@ export const TableBody = forwardRef(({
 });
 TableBody.displayName = 'TableBody';
 
-export const TableFooter = forwardRef(({
+export const TableFooter = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'tfoot'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'tfoot'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -71,7 +91,12 @@ export const TableFooter = forwardRef(({
 });
 TableFooter.displayName = 'TableFooter';
 
-export const TableRow = forwardRef(({
+export const TableRow = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'tr'> & {hover?: boolean, selected?: boolean}} props
+ * @param {React.ForwardedRef<React.ElementRef<'tr'>>} ref
+ */
+({
   children,
   className = '',
   hover = true,
@@ -95,7 +120,12 @@ export const TableRow = forwardRef(({
 });
 TableRow.displayName = 'TableRow';
 
-export const TableHead = forwardRef(({
+export const TableHead = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'th'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'th'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -116,7 +146,12 @@ export const TableHead = forwardRef(({
 });
 TableHead.displayName = 'TableHead';
 
-export const TableCell = forwardRef(({
+export const TableCell = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'td'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'td'>>} ref
+ */
+({
   children,
   className = '',
   ...props

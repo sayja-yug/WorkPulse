@@ -2,10 +2,15 @@ import React, { createContext, useContext, useState, forwardRef } from 'react';
 
 const TabsContext = createContext({
   activeTab: '',
-  setActiveTab: () => {},
+  setActiveTab: (_value) => {},
 });
 
-export const Tabs = forwardRef(({
+export const Tabs = forwardRef(
+/**
+ * @param {Omit<React.ComponentPropsWithoutRef<'div'>, 'onChange'> & {value?: string, defaultValue?: string, onChange?: (value: string) => void}} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   value,
   defaultValue = '',
   onChange,
@@ -31,7 +36,12 @@ export const Tabs = forwardRef(({
 });
 Tabs.displayName = 'Tabs';
 
-export const TabsList = forwardRef(({
+export const TabsList = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'> & {variant?: 'line'|'pill'}} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   children,
   className = '',
   variant = 'line', // 'line' | 'pill'
@@ -54,7 +64,12 @@ export const TabsList = forwardRef(({
 });
 TabsList.displayName = 'TabsList';
 
-export const TabsTrigger = forwardRef(({
+export const TabsTrigger = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'button'> & {value: string, icon?: React.ElementType}} props
+ * @param {React.ForwardedRef<React.ElementRef<'button'>>} ref
+ */
+({
   value,
   children,
   className = '',
@@ -91,7 +106,12 @@ export const TabsTrigger = forwardRef(({
 });
 TabsTrigger.displayName = 'TabsTrigger';
 
-export const TabsContent = forwardRef(({
+export const TabsContent = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'> & {value: string}} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   value,
   children,
   className = '',

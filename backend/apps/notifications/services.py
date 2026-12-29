@@ -1,153 +1,83 @@
+"""Deliver in-app alerts only to linked recipients in the selected workspace."""
 import logging
+
 from django.db import transaction
-from django.utils import timezone
-from .models import Notification
+from django.db.models import Q
+
+from apps.accounts.models import User, UserRole
+from apps.businesses.models import BusinessMembership
+from .models import Notification, NotificationPreference
 
 logger = logging.getLogger(__name__)
 
 
-def create_notification(user, business=None, title="", message="", notif_type=Notification.Type.INFO, data=None):
-    """
-    Safely creates an in-app Notification for a specific user.
-    """
-    if not user:
-        return None
-
+def _deliver(users, business, title, message, notif_type, data):
+    users = list(users)
+    if not users:
+        return []
     try:
-        if not business and hasattr(user, 'active_business') and user.active_business:
-            business = user.active_business
-
-        notif = Notification.objects.create(
-            user=user,
-            business=business,
-            title=title.strip(),
-            message=message.strip(),
-            type=notif_type,
-            data=data or {},
-            is_read=False
-        )
-        return notif
-    except Exception as exc:
-        logger.exception("Failed to create notification for user %s: %s", getattr(user, 'email', str(user)), exc)
-        return None
-
-
-def get_business_managers(business, exclude_user=None):
-    """
-    Returns a queryset / list of User objects who have managerial/ownership roles
-    for the specified business.
-    """
-    if not business:
+        with transaction.atomic():
+            preferences = NotificationPreference.objects.filter(
+                user_id__in=[user.pk for user in users], channel='IN_APP', event_type=notif_type,
+            ).filter(Q(business=business) | Q(business__isnull=True))
+            enabled = {}
+            for user_id, company, value in preferences.values_list('user_id', 'business_id', 'is_enabled'):
+                if company or user_id not in enabled:
+                    enabled[user_id] = value
+            return Notification.objects.bulk_create([
+                Notification(user=user, business=business, title=title.strip(), message=message.strip(),
+                             type=notif_type, data=data or {})
+                for user in users if enabled.get(user.pk, True)
+            ], batch_size=200)
+    except Exception:
+        logger.exception('Unable to save in-app notifications')
         return []
 
-    from apps.businesses.models import BusinessMembership
-    from apps.accounts.models import UserRole, User
 
-    manager_user_ids = set()
-
-    try:
-        # 1. Direct Business Membership Owners
-        owner_ids = BusinessMembership.objects.filter(
-            business=business,
-            is_owner=True,
-            is_active=True
-        ).values_list('user_id', flat=True)
-        manager_user_ids.update(owner_ids)
-
-        # 2. Roles: BUSINESS_OWNER, HR_MANAGER, SUPER_ADMIN, ACCOUNTANT, BRANCH_MANAGER
-        role_user_ids = UserRole.objects.filter(
-            business=business,
-            role__code__in=['BUSINESS_OWNER', 'HR_MANAGER', 'SUPER_ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER']
-        ).values_list('user_id', flat=True)
-        manager_user_ids.update(role_user_ids)
-
-        # 3. Superusers and global admins attached to business
-        superusers = User.objects.filter(
-            is_superuser=True,
-            is_active=True
-        ).values_list('id', flat=True)
-        manager_user_ids.update(superusers)
-
-    except Exception as exc:
-        logger.exception("Error determining business managers for %s: %s", business, exc)
-
-    if exclude_user and hasattr(exclude_user, 'id'):
-        manager_user_ids.discard(exclude_user.id)
-
-    return User.objects.filter(id__in=manager_user_ids, is_active=True).distinct()
+def create_notification(user, business=None, title='', message='', notif_type=Notification.Type.INFO, data=None):
+    if not user or not user.is_active:
+        return None
+    results = _deliver([user], business or user.active_business, title, message, notif_type, data)
+    return results[0] if results else None
 
 
-def notify_business_managers(business, title, message, notif_type=Notification.Type.INFO, exclude_user=None, data=None):
-    """
-    Broadcasts a notification to all owners, HR managers, and administrators of a business.
-    """
+def get_business_managers(business, exclude_user=None, employee=None, permissions=()):
     if not business:
-        return []
+        return User.objects.none()
+    roles = UserRole.objects.filter(business=business, role__is_active=True)
+    allowed = Q(role__code__in=['BUSINESS_OWNER', 'HR_MANAGER', 'SUPER_ADMIN', 'ACCOUNTANT'])
+    if employee and employee.branch_id:
+        allowed |= Q(role__code='BRANCH_MANAGER', branch_id=employee.branch_id)
+    managers = roles.filter(allowed).values('user_id')
+    memberships = BusinessMembership.objects.filter(
+        business=business, is_active=True, user__is_active=True,
+    ).filter(Q(is_owner=True) | Q(user_id__in=managers))
+    if exclude_user:
+        memberships = memberships.exclude(user=exclude_user)
+    if not permissions:
+        return User.objects.filter(pk__in=memberships.values('user_id'))
+    inherited = set(roles.filter(role__permissions__code__in=permissions).values_list('user_id', flat=True))
+    recipients = [pk for pk, grants in memberships.values_list('user_id', 'granted_permissions')
+                  if (pk in inherited if grants is None else set(grants).intersection(permissions))]
+    return User.objects.filter(pk__in=recipients)
 
-    managers = get_business_managers(business, exclude_user=exclude_user)
-    created_notifs = []
-    for manager in managers:
-        n = create_notification(
-            user=manager,
-            business=business,
-            title=title,
-            message=message,
-            notif_type=notif_type,
-            data=data
-        )
-        if n:
-            created_notifs.append(n)
 
-    return created_notifs
+def notify_business_managers(business, title, message, notif_type=Notification.Type.INFO, exclude_user=None,
+                             data=None, employee=None):
+    permissions = {'LEAVE': ('leave.approve', 'leave.reject'), 'PAYROLL': ('advance.approve',)}.get(notif_type, ())
+    recipients = get_business_managers(business, exclude_user, employee, permissions)
+    return _deliver(recipients, business, title, message, notif_type, data)
 
 
 def notify_employee(employee, title, message, notif_type=Notification.Type.INFO, data=None):
-    """
-    Sends a notification directly to the user account associated with the given Employee record.
-    If the Employee.user relation is unset, looks up the User by email and links it automatically.
-    """
-    if not employee:
+    if not employee or not employee.user_id:
         return None
-
-    try:
-        user = getattr(employee, 'user', None)
-        if not user and employee.email:
-            from apps.accounts.models import User
-            user = User.objects.filter(email__iexact=employee.email).first()
-            if user:
-                employee.user = user
-                employee.save(update_fields=['user'])
-
-        if not user:
-            logger.info("Cannot notify employee %s (%s): No linked User found.", employee.id, employee.full_name)
-            return None
-
-        return create_notification(
-            user=user,
-            business=employee.business,
-            title=title,
-            message=message,
-            notif_type=notif_type,
-            data=data
-        )
-    except Exception as exc:
-        logger.exception("Failed to notify employee %s: %s", getattr(employee, 'id', 'unknown'), exc)
-        return None
+    return create_notification(employee.user, employee.business, title, message, notif_type, data)
 
 
 def notify_all_employees(business, title, message, notif_type=Notification.Type.INFO, data=None):
-    """
-    Broadcasts a notification to all active employees in a business who have a linked User.
-    """
     if not business:
         return []
-
-    from apps.employees.models import Employee
-    employees = Employee.objects.filter(business=business, status=Employee.Status.ACTIVE)
-    results = []
-    for emp in employees:
-        n = notify_employee(emp, title=title, message=message, notif_type=notif_type, data=data)
-        if n:
-            results.append(n)
-    return results
-
+    users = User.objects.filter(is_active=True, employee_profiles__business=business,
+                                employee_profiles__status='ACTIVE').distinct()
+    return _deliver(users, business, title, message, notif_type, data)

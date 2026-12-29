@@ -1,46 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { Pagination } from '../components/ui/Pagination';
 import { Bell, CheckCheck, Info } from 'lucide-react';
 import { Loader } from '../components/ui/Loader';
 import { formatDate } from '../utils/formatters';
 
 export const Notifications = () => {
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  const fetchNotifications = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/notifications/');
-      const d = res.data?.data || res.data?.results || res.data || [];
-      setNotifications(Array.isArray(d) ? d : []);
-    } catch (err) {
-      console.error('Failed to load notifications', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const records = useRecordPage('/notifications/');
+  const { rows: notifications, loading } = records;
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
 
   useEffect(() => {
-    fetchNotifications();
-  }, []);
+    const refresh = () => records.refresh();
+    window.addEventListener('notifications-changed', refresh);
+    return () => window.removeEventListener('notifications-changed', refresh);
+  }, [records.refresh]);
 
-  const handleMarkRead = async (id) => {
+  const markRead = async id => {
+    setSaving(true);
+    setSaveError(false);
     try {
-      await api.post(`/notifications/${id}/read/`);
-      fetchNotifications();
+      await api.post(id ? '/notifications/' + id + '/read/' : '/notifications/mark-all-read/');
+      window.dispatchEvent(new Event('notifications-changed'));
     } catch {
-      // fallback if endpoint differs
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-    }
-  };
-
-  const handleMarkAllRead = async () => {
-    try {
-      await api.post('/notifications/mark-all-read/');
-      fetchNotifications();
-    } catch {
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setSaveError(true);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -57,9 +44,9 @@ export const Notifications = () => {
           </p>
         </div>
 
-        {notifications.some((notification) => !notification.is_read) && (
+        {records.unread > 0 && (
           <button
-            onClick={handleMarkAllRead}
+            disabled={saving} onClick={() => markRead()}
             className="flex items-center gap-1.5 px-3 py-2 bg-zinc-100 hover:bg-zinc-200   text-zinc-900  border border-zinc-300  rounded-lg text-xs font-semibold transition-colors cursor-pointer"
           >
             <CheckCheck className="w-4 h-4" />
@@ -69,7 +56,8 @@ export const Notifications = () => {
       </div>
 
       <div className="bg-white  rounded-xl border border-zinc-200  shadow-xs overflow-hidden">
-        {loading ? (
+        {saveError && <p className="p-4" role="alert">Unable to save the change. Please try again.</p>}
+        {records.error ? <button className="p-4 underline" onClick={records.refresh}>Could not load notifications. Retry</button> : loading ? (
           <Loader message="Loading notifications..." />
         ) : notifications.length === 0 ? (
           <div className="p-12 text-center space-y-2">
@@ -97,7 +85,7 @@ export const Notifications = () => {
                 </div>
                 {!n.is_read && (
                   <button
-                    onClick={() => handleMarkRead(n.id)}
+                    disabled={saving} onClick={() => markRead(n.id)}
                     className="ml-11 min-h-11 shrink-0 rounded-lg px-2 text-xs font-semibold text-zinc-950 hover:bg-brand-100 sm:ml-0"
                   >
                     Mark as read
@@ -108,6 +96,7 @@ export const Notifications = () => {
           </div>
         )}
       </div>
+      {records.pagination && <Pagination {...records.pagination} />}
     </div>
   );
 };

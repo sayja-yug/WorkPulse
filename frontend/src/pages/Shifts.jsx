@@ -13,6 +13,9 @@ import {
   UserMinus,
 } from 'lucide-react';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { Pagination } from '../components/ui/Pagination';
+import { payrollDate, payrollError } from '../api/payroll';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { formatDate } from '../utils/formatters';
@@ -33,15 +36,15 @@ import {
 } from '../components/ui';
 
 export const Shifts = () => {
-  const { user, activeRole, hasPermission } = useAuth();
+  const { business, hasPermission } = useAuth();
   const { toast, confirm } = useNotification();
 
   // Role permissions
   const canManageShifts = hasPermission('shift.create');
 
-  // State
-  const [shifts, setShifts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const canAssign = hasPermission('shift.assign');
+  const schedules = useRecordPage('/shifts/');
+  const { rows: shifts, loading, refresh: fetchShifts } = schedules;
 
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -55,28 +58,31 @@ export const Shifts = () => {
     start_time: '09:30',
     end_time: '18:30',
     grace_period_minutes: 15,
-    is_night_shift: false,
-    description: '',
   });
 
   // Form State for Edit
   const [editFormData, setEditFormData] = useState({
+    is_active: true,
     name: '',
     code: '',
     start_time: '',
     end_time: '',
     grace_period_minutes: 15,
-    is_night_shift: false,
-    description: '',
   });
 
   // Roster Management State
-  const [rosterData, setRosterData] = useState([]);
-  const [rosterLoading, setRosterLoading] = useState(false);
-  const [employeesList, setEmployeesList] = useState([]);
+  const roster = useRecordPage(`/shifts/${rosterShift?.id}/roster/`, !!rosterShift);
+  const { rows: rosterData, loading: rosterLoading } = roster;
+  const canAddToRoster = canAssign && !!rosterShift?.is_active;
+  const staff = useRecordPage('/shifts/staff/', canAddToRoster);
+  useEffect(() => {
+    setRosterShift(null);
+    setEditingShift(null);
+    setShowCreateModal(false);
+  }, [business?.id]);
   const [assignEmployeeId, setAssignEmployeeId] = useState('');
   const [assignEffectiveFrom, setAssignEffectiveFrom] = useState(
-    new Date().toISOString().split('T')[0]
+    payrollDate(business?.timezone)
   );
   const [assigning, setAssigning] = useState(false);
 
@@ -90,7 +96,7 @@ export const Shifts = () => {
   };
 
   // Calculate shift duration
-  const calculateShiftDuration = (startStr, endStr, isNight) => {
+  const calculateShiftDuration = (startStr, endStr) => {
     if (!startStr || !endStr) return '0 hrs';
     const [startH, startM] = startStr.split(':').map(Number);
     const [endH, endM] = endStr.split(':').map(Number);
@@ -98,7 +104,7 @@ export const Shifts = () => {
     let startTotalMins = startH * 60 + startM;
     let endTotalMins = endH * 60 + endM;
 
-    if (isNight || endTotalMins < startTotalMins) {
+    if (endTotalMins < startTotalMins) {
       endTotalMins += 24 * 60;
     }
 
@@ -109,39 +115,6 @@ export const Shifts = () => {
     if (mins === 0) return `${hours} hrs`;
     return `${hours}h ${mins}m`;
   };
-
-  // 1. Fetch all configured shifts
-  const fetchShifts = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/shifts/');
-      const data = res.data?.data || res.data?.results || res.data || [];
-      setShifts(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error('Failed to load shifts', err);
-      toast.error('Could not load company shift schedules.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Fetch employees list for roster dropdown
-  const fetchEmployeesList = async () => {
-    try {
-      const res = await api.get('/employees/');
-      const data = res.data?.data || res.data?.results || res.data || [];
-      setEmployeesList(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.warn('Could not load workforce list for roster assignment', err);
-    }
-  };
-
-  useEffect(() => {
-    fetchShifts();
-    if (canManageShifts) {
-      fetchEmployeesList();
-    }
-  }, []);
 
   // 2. Create Shift
   const handleCreate = async (e) => {
@@ -160,16 +133,10 @@ export const Shifts = () => {
         start_time: '09:30',
         end_time: '18:30',
         grace_period_minutes: 15,
-        is_night_shift: false,
-        description: '',
       });
       fetchShifts();
     } catch (err) {
-      toast.error(
-        err.response?.data?.error?.message ||
-        err.response?.data?.code?.[0] ||
-        'Failed to create shift schedule.'
-      );
+      toast.error(payrollError(err, 'Failed to create shift schedule.'));
     }
   };
 
@@ -182,8 +149,7 @@ export const Shifts = () => {
       start_time: shift.start_time?.substring(0, 5) || '09:30',
       end_time: shift.end_time?.substring(0, 5) || '18:30',
       grace_period_minutes: shift.grace_period_minutes ?? 15,
-      is_night_shift: Boolean(shift.is_night_shift || shift.is_overnight),
-      description: shift.description || '',
+      is_active: shift.is_active !== false,
     });
   };
 
@@ -201,7 +167,7 @@ export const Shifts = () => {
       setEditingShift(null);
       fetchShifts();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Failed to update shift schedule.');
+      toast.error(payrollError(err, 'Failed to update shift schedule.'));
     }
   };
 
@@ -209,7 +175,7 @@ export const Shifts = () => {
   const handleDelete = async (shift) => {
     const confirmed = await confirm({
       title: 'Delete Shift Schedule',
-      message: `Are you sure you want to delete "${shift.name}" (${shift.code})? Employees assigned to this shift may need a new schedule assigned.`,
+      message: `Are you sure you want to delete "${shift.name}" (${shift.code})? Schedules with assignment history can be deactivated in Edit Shift.`,
       confirmText: 'Delete Shift',
       cancelText: 'Cancel',
       type: 'danger',
@@ -221,29 +187,17 @@ export const Shifts = () => {
       toast.info(`Shift "${shift.name}" deleted.`);
       fetchShifts();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Could not delete shift.');
+      toast.error(payrollError(err, 'Could not delete shift.'));
     }
   };
 
   // 6. Roster Inspection & Assignment
-  const handleOpenRoster = async (shift) => {
+  const handleOpenRoster = (shift) => {
     setRosterShift(shift);
     setAssignEmployeeId('');
-    await fetchRosterData(shift.id);
-  };
-
-  const fetchRosterData = async (shiftId) => {
-    try {
-      setRosterLoading(true);
-      const res = await api.get(`/shifts/${shiftId}/roster/`);
-      const data = res.data?.data || res.data?.results || res.data || [];
-      setRosterData(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.warn('Could not load roster data', err);
-      setRosterData([]);
-    } finally {
-      setRosterLoading(false);
-    }
+    setAssignEffectiveFrom(payrollDate(business?.timezone));
+    staff.setPage(1);
+    roster.setPage(1);
   };
 
   const handleAssignEmployee = async (e) => {
@@ -257,10 +211,10 @@ export const Shifts = () => {
       });
       toast.success('Employee successfully assigned to this shift roster!');
       setAssignEmployeeId('');
-      await fetchRosterData(rosterShift.id);
+      roster.refresh();
       fetchShifts();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Failed to assign employee to roster');
+      toast.error(payrollError(err, 'Failed to assign employee to roster'));
     } finally {
       setAssigning(false);
     }
@@ -282,10 +236,10 @@ export const Shifts = () => {
         employee_id: empId,
       });
       toast.info(`${empName} has been unassigned from this shift.`);
-      await fetchRosterData(rosterShift.id);
+      roster.refresh();
       fetchShifts();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Failed to remove employee from roster');
+      toast.error(payrollError(err, 'Failed to remove employee from roster'));
     }
   };
 
@@ -318,7 +272,7 @@ export const Shifts = () => {
       />
 
       {/* Shifts Grid */}
-      {loading ? (
+      {schedules.error ? <p role="alert">Could not load work schedules.</p> : loading ? (
         <Loader message="Loading shift configurations..." />
       ) : shifts.length === 0 ? (
         <div className="bg-white p-12 rounded-xl border border-zinc-200 text-center text-zinc-500 text-xs">
@@ -329,7 +283,7 @@ export const Shifts = () => {
           {shifts.map((s) => {
             const isNight = Boolean(s.is_night_shift || s.is_overnight);
             const staffCount = s.assigned_count ?? 0;
-            const duration = calculateShiftDuration(s.start_time, s.end_time, isNight);
+            const duration = calculateShiftDuration(s.start_time, s.end_time);
 
             return (
               <Card
@@ -354,7 +308,7 @@ export const Shifts = () => {
                           {s.name}
                         </h3>
                         <span className="font-mono text-[10px] font-bold text-zinc-600 bg-zinc-100 border border-zinc-200 px-1.5 py-0.5 rounded">
-                          {s.code}
+                          {s.code}{s.is_active === false ? ' (Inactive)' : ''}
                         </span>
                       </div>
                     </div>
@@ -433,6 +387,8 @@ export const Shifts = () => {
         </div>
       )}
 
+      {schedules.pagination && <Pagination {...schedules.pagination} />}
+
       {/* Global Standard Modal: Create Shift Schedule */}
       <Modal
         isOpen={showCreateModal}
@@ -471,7 +427,7 @@ export const Shifts = () => {
                 Working Hours Window
               </span>
               <span className="text-[11px] font-bold text-zinc-800 bg-zinc-200 px-2 py-0.5 rounded-full">
-                Duration: {calculateShiftDuration(formData.start_time, formData.end_time, formData.is_night_shift)}
+                Duration: {calculateShiftDuration(formData.start_time, formData.end_time)}
               </span>
             </div>
 
@@ -503,7 +459,7 @@ export const Shifts = () => {
                   className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg outline-none bg-white text-zinc-900 focus:border-zinc-950 font-medium"
                 />
                 <span className="block text-[10px] text-zinc-500 mt-1 font-mono">
-                  Ends: {formatTime12h(formData.end_time)} {formData.is_night_shift ? '(Next day)' : ''}
+                  Ends: {formatTime12h(formData.end_time)} {formData.end_time < formData.start_time ? '(Next day)' : ''}
                 </span>
               </div>
             </div>
@@ -522,44 +478,7 @@ export const Shifts = () => {
             helperText="Arrivals within this threshold are marked on-time and avoid shortfall wage deductions."
           />
 
-          {/* Overnight Shift Toggle Card */}
-          <div
-            onClick={() => setFormData({ ...formData, is_night_shift: !formData.is_night_shift })}
-            className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-              formData.is_night_shift
-                ? 'bg-zinc-100 border-zinc-950 shadow-xs'
-                : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-xl shrink-0 transition-colors ${
-                formData.is_night_shift ? 'bg-zinc-950 text-white' : 'bg-zinc-200 text-zinc-600'
-              }`}>
-                <Moon className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-xs font-bold text-zinc-950">Overnight Shift Schedule</p>
-                  {formData.is_night_shift && (
-                    <span className="text-[9px] font-bold text-white bg-zinc-950 px-1.5 py-0.5 rounded uppercase">
-                      Active
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-zinc-500 leading-tight mt-0.5">
-                  Working hours cross midnight into next day (e.g. 9:00 PM &rarr; 6:00 AM)
-                </p>
-              </div>
-            </div>
-
-            <div className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors duration-200 shrink-0 ${
-              formData.is_night_shift ? 'bg-zinc-950' : 'bg-zinc-300'
-            }`}>
-              <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
-                formData.is_night_shift ? 'translate-x-5' : 'translate-x-0'
-              }`} />
-            </div>
-          </div>
+          <p className="text-xs text-zinc-600">An end time earlier than the start time falls on the following day.</p>
 
           <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-2.5">
             <Button
@@ -617,7 +536,7 @@ export const Shifts = () => {
                 Working Hours Window
               </span>
               <span className="text-[11px] font-bold text-zinc-800 bg-zinc-200 px-2 py-0.5 rounded-full">
-                Duration: {calculateShiftDuration(editFormData.start_time, editFormData.end_time, editFormData.is_night_shift)}
+                Duration: {calculateShiftDuration(editFormData.start_time, editFormData.end_time)}
               </span>
             </div>
 
@@ -649,7 +568,7 @@ export const Shifts = () => {
                   className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg outline-none bg-white text-zinc-900 focus:border-zinc-950 font-medium"
                 />
                 <span className="block text-[10px] text-zinc-500 mt-1 font-mono">
-                  Ends: {formatTime12h(editFormData.end_time)} {editFormData.is_night_shift ? '(Next day)' : ''}
+                  Ends: {formatTime12h(editFormData.end_time)} {editFormData.end_time < editFormData.start_time ? '(Next day)' : ''}
                 </span>
               </div>
             </div>
@@ -667,44 +586,13 @@ export const Shifts = () => {
             }
           />
 
-          {/* Overnight Toggle Card */}
-          <div
-            onClick={() => setEditFormData({ ...editFormData, is_night_shift: !editFormData.is_night_shift })}
-            className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-              editFormData.is_night_shift
-                ? 'bg-zinc-100 border-zinc-950 shadow-xs'
-                : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-xl shrink-0 transition-colors ${
-                editFormData.is_night_shift ? 'bg-zinc-950 text-white' : 'bg-zinc-200 text-zinc-600'
-              }`}>
-                <Moon className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-xs font-bold text-zinc-950">Overnight Shift Schedule</p>
-                  {editFormData.is_night_shift && (
-                    <span className="text-[9px] font-bold text-white bg-zinc-950 px-1.5 py-0.5 rounded uppercase">
-                      Active
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-zinc-500 leading-tight mt-0.5">
-                  Working hours cross midnight into next day (e.g. 9:00 PM &rarr; 6:00 AM)
-                </p>
-              </div>
-            </div>
-
-            <div className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors duration-200 shrink-0 ${
-              editFormData.is_night_shift ? 'bg-zinc-950' : 'bg-zinc-300'
-            }`}>
-              <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
-                editFormData.is_night_shift ? 'translate-x-5' : 'translate-x-0'
-              }`} />
-            </div>
-          </div>
+          <label className="flex items-center gap-2 text-xs font-medium">
+            <input type="checkbox" checked={editFormData.is_active !== false}
+              onChange={e => setEditFormData({ ...editFormData, is_active: e.target.checked })} />
+            Active schedule
+          </label>
+          <p className="text-xs text-zinc-600">Inactive schedules retain their history and are excluded from current rosters.</p>
+          <p className="text-xs text-zinc-600">An end time earlier than the start time falls on the following day.</p>
 
           <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-2.5">
             <Button
@@ -745,7 +633,7 @@ export const Shifts = () => {
                 {formatTime12h(rosterShift?.start_time)} &rarr; {formatTime12h(rosterShift?.end_time)}
               </span>
               <span className="text-[10px] font-bold text-zinc-800 bg-zinc-200 px-2 py-0.5 rounded-full">
-                {calculateShiftDuration(rosterShift?.start_time, rosterShift?.end_time, rosterShift?.is_night_shift || rosterShift?.is_overnight)}
+                {calculateShiftDuration(rosterShift?.start_time, rosterShift?.end_time)}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -759,7 +647,7 @@ export const Shifts = () => {
           </div>
 
           {/* Form to Assign New Employee to this Shift Roster */}
-          {canManageShifts && (
+          {canAddToRoster && (
             <form onSubmit={handleAssignEmployee} className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3">
               <h4 className="text-xs font-bold text-zinc-950 flex items-center gap-1.5">
                 <UserPlus className="w-4 h-4 text-zinc-700" />
@@ -774,13 +662,18 @@ export const Shifts = () => {
                     value={assignEmployeeId}
                     onChange={(e) => setAssignEmployeeId(e.target.value)}
                   >
-                    <option value="">-- Choose Employee --</option>
-                    {employeesList.map((emp) => (
+                    <option value="">{staff.loading ? 'Loading staff...' : 'Choose employee'}</option>
+                    {staff.rows.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.first_name} {emp.last_name} ({emp.employee_code}) - {emp.department_name || 'General'}
                       </option>
                     ))}
                   </Select>
+                  {staff.error && <p role="alert">Could not load available staff.</p>}
+                  {staff.pagination && <Pagination {...staff.pagination} onPageChange={page => {
+                    setAssignEmployeeId('');
+                    staff.setPage(page);
+                  }} />}
                 </div>
 
                 <div>
@@ -813,12 +706,12 @@ export const Shifts = () => {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-zinc-900 uppercase tracking-wider">
-                Assigned Staff ({rosterData.length})
+                Currently assigned ({roster.count ?? 0})
               </h4>
               <span className="text-[11px] text-zinc-500">Active roster members</span>
             </div>
 
-            {rosterLoading ? (
+            {roster.error ? <p role="alert">Could not load this roster.</p> : rosterLoading ? (
               <Loader message="Loading assigned roster staff..." />
             ) : rosterData.length === 0 ? (
               <div className="p-8 border border-dashed border-zinc-200 rounded-xl text-center text-zinc-500 text-xs">
@@ -833,7 +726,7 @@ export const Shifts = () => {
                         <th className="py-2.5 px-3">Employee</th>
                         <th className="py-2.5 px-3">Branch &amp; Dept</th>
                         <th className="py-2.5 px-3">Effective Date</th>
-                        {canManageShifts && <th className="py-2.5 px-3 text-right">Action</th>}
+                        {canAssign && <th className="py-2.5 px-3 text-right">Action</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200">
@@ -850,7 +743,7 @@ export const Shifts = () => {
                           <td className="py-2.5 px-3 text-zinc-600 font-mono text-[11px]">
                             {row.effective_from ? formatDate(row.effective_from) : '-'}
                           </td>
-                          {canManageShifts && (
+                          {canAssign && (
                             <td className="py-2.5 px-3 text-right">
                               <button
                                 type="button"
@@ -871,6 +764,8 @@ export const Shifts = () => {
               </div>
             )}
           </div>
+
+          {roster.pagination && <Pagination {...roster.pagination} />}
 
           {/* Modal Footer */}
           <div className="pt-4 border-t border-zinc-100 flex justify-end">

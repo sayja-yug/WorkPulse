@@ -10,7 +10,8 @@ export function useMonthlyFinance(ledger = false) {
   const [params, setParams] = useSearchParams();
   const month = params.get('month') || '';
   const page = ledger ? Number(params.get('page')) || 1 : 1;
-  const [state, setState] = useState({});
+  /** @typedef {{key?: string, data?: Record<string, any>, error?: string}} FinanceState */
+  const [state, setState] = useState(/** @type {FinanceState} */ ({}));
   const [version, bump] = useState(0);
   const allowed = hasPermission(ledger ? 'expense.view' : 'report.view');
   const key = JSON.stringify([business?.id, month, page, allowed]);
@@ -23,7 +24,13 @@ export function useMonthlyFinance(ledger = false) {
       .then(({ data }) => {
         if (!controller.signal.aborted) setState({ key, data: ledger ? data : data.data });
       }).catch(err => {
-        if (!controller.signal.aborted) setState({ key, error: err.response?.data?.month?.[0] || 'Unable to load this month. Please retry.' });
+        if (controller.signal.aborted) return;
+        const body = err.response?.data;
+        const fields = body?.error?.details ?? body;
+        const issue = fields?.month ?? fields?.page ?? fields?.page_size;
+        const message = Array.isArray(issue) ? issue[0] : issue;
+        setState({ key, error: typeof message === 'string' ? message :
+          body?.error?.message || 'Unable to load this month. Please retry.' });
       });
     return () => controller.abort();
   }, [key, version, ledger]);
@@ -45,7 +52,7 @@ export function useMonthlyFinance(ledger = false) {
   };
 }
 
-function Amount({ label, value, bold }) {
+function Amount({ label, value, bold = false }) {
   return <div className={'flex items-baseline justify-between gap-4 py-1.5 text-sm ' + (bold ? 'font-semibold text-zinc-950 border-t border-zinc-200 mt-1 pt-3' : 'text-zinc-600')}>
     <dt>{label}</dt><dd className="tabular-nums whitespace-nowrap">{formatMoney(value)}</dd>
   </div>;

@@ -1,47 +1,69 @@
+from common.pagination import StandardResultsSetPagination
+from common.schema import fields, obj
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 from common.permissions import HasPermission
-from decimal import Decimal
+from django.db.models import Count, Q, Sum
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import mixins
+from common.workforce import StaffQuery, StaffRecordMixin, linked_employee, visible_staff
+from apps.accounts.services import PermissionService
 from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from common.mixins import TenantViewSetMixin
 from apps.notifications.services import notify_employee, notify_business_managers
-from .models import Advance, Loan, LoanRepayment, Reimbursement
+from .models import Advance, Loan, Reimbursement
 from .serializers import (
     AdvanceSerializer,
     LoanSerializer,
-    LoanRepaymentSerializer,
+    AdvanceApplicationSerializer,
     ReimbursementSerializer
 )
 
 
-class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
-    serializer_class = AdvanceSerializer
+class FinanceRequestViewSet(StaffRecordMixin, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    finance = True
     permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['advance.view'], 'write': ['advance.approve'], 'create': ['advance.request'], 'request_advance': ['advance.request']}
-    filterset_fields = ['employee', 'status']
+    permission_map = {'read': ['advance.view'], 'write': ['advance.approve'],
+                      'create': ['advance.request'], 'request_advance': ['advance.request']}
+    filterset_fields = ['status']
 
     def get_queryset(self):
-        user = self.request.user
-        business = getattr(self.request, 'business', None) or getattr(user, 'active_business', None)
-        qs = Advance.objects.select_related('employee').all()
-        if business:
-            qs = qs.filter(business=business)
+        return super().get_queryset().filter(business=getattr(self.request, 'business', None))
 
-        if not user.is_superuser:
-            from apps.accounts.services import PermissionService
-            if PermissionService.is_branch_scoped(user, business):
-                branch_ids = PermissionService.get_accessible_branch_ids(user, business)
-                qs = qs.filter(employee__branch_id__in=branch_ids)
-            else:
-                roles = set(PermissionService.get_user_roles(user, business)) if business else set()
-                if not (roles & {'BUSINESS_OWNER', 'HR_MANAGER', 'ACCOUNTANT', 'SUPER_ADMIN'}):
-                    qs = qs.filter(employee__user=user)
+    def perform_create(self, serializer):
+        serializer.save(business=self.request.business)
 
-        return qs.order_by('-requested_at')
+    def _pending(self):
+        scoped = self.get_object()
+        current = type(scoped).objects.select_for_update().get(pk=scoped.pk, business=scoped.business)
+        if current.status != 'PENDING':
+            raise ValidationError('This request has already been decided.')
+        return current
 
+
+class AdvancePagination(StandardResultsSetPagination):
+    extra_properties = {'summary': obj(**fields('integer', 'pending active'), outstanding={'type': 'number'})}
+
+
+@extend_schema_view(list=extend_schema(parameters=[StaffQuery]))
+class AdvanceViewSet(FinanceRequestViewSet):
+    pagination_class = AdvancePagination
+    serializer_class = AdvanceSerializer
+    queryset = Advance.objects.select_related('employee').order_by('-requested_at', 'pk')
+
+    def list(self, request, *args, **kwargs):
+        rows = self.filter_queryset(self.get_queryset())
+        response = self.get_paginated_response(self.get_serializer(self.paginate_queryset(rows), many=True).data)
+        response.data['summary'] = rows.aggregate(
+            pending=Count('pk', filter=Q(status='PENDING')),
+            active=Count('pk', filter=Q(status__in=['APPROVED', 'DISBURSED', 'DEDUCTING'])),
+            outstanding=Sum('remaining_balance', filter=Q(status__in=['DISBURSED', 'DEDUCTING']), default=0),
+        )
+        return response
+
+    @extend_schema(request=AdvanceApplicationSerializer)
     def create(self, request, *args, **kwargs):
         return self._create_advance(request)
 
@@ -52,88 +74,37 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             raise ValidationError('The status has changed. Refresh before continuing.')
         return current
 
+    @extend_schema(request=AdvanceApplicationSerializer)
     @action(detail=False, methods=['post'], url_path='request')
     def request_advance(self, request):
         return self._create_advance(request)
 
     def _create_advance(self, request):
-        business = getattr(request, 'business', None) or getattr(request.user, 'active_business', None)
-        if not business:
-            return Response(
-                {'success': False, 'error': {'message': 'No active business context selected.'}},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        from apps.accounts.services import PermissionService
-        from apps.employees.models import Employee
-        # Check if an explicit employee is passed by Owner / Admin
-        employee_id = request.data.get('employee')
-        roles = set(PermissionService.get_user_roles(request.user, business))
-        is_manager = request.user.is_superuser or bool(roles & {'BUSINESS_OWNER', 'HR_MANAGER', 'ACCOUNTANT', 'SUPER_ADMIN'})
-
-        if employee_id and is_manager:
-            employee = Employee.objects.filter(business=business, id=employee_id).first()
+        business = request.business
+        form = AdvanceApplicationSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        fields = form.validated_data
+        employee_id = fields.get('employee')
+        is_manager = bool(employee_id and self.action == 'create' and
+                          PermissionService.has_permissions(request.user, business, ['advance.approve']))
+        if is_manager:
+            employee = visible_staff(request, finance=True).filter(pk=employee_id).first()
             if not employee:
-                return Response(
-                    {'success': False, 'error': {'message': 'Selected employee was not found.'}},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            initial_status = request.data.get('status', Advance.Status.APPROVED)
-            if initial_status not in (Advance.Status.PENDING, Advance.Status.APPROVED):
-                raise ValidationError('Invalid starting status.')
-            if initial_status == Advance.Status.APPROVED and not PermissionService.has_permissions(
-                request.user, business, ['advance.approve']
-            ):
-                raise ValidationError('Approval permission is required to grant an advance.')
+                raise ValidationError({'employee': ['Select an employee in your workspace.']})
+            initial_status = fields.get('status', Advance.Status.APPROVED)
         else:
-            # Employee self-request
-            employee = Employee.objects.filter(business=business, user=request.user).first()
-            if not employee:
-                employee = Employee.objects.filter(business=business, email__iexact=request.user.email).first()
-                if not employee:
-                    import uuid
-                    employee = Employee.objects.create(
-                        business=business,
-                        user=request.user,
-                        employee_code=f"EMP-{uuid.uuid4().hex[:4].upper()}",
-                        first_name=request.user.first_name or 'Employee',
-                        last_name=request.user.last_name or '',
-                        email=request.user.email,
-                        status=Employee.Status.ACTIVE
-                    )
+            employee = linked_employee(request)
+            if employee_id and employee_id != employee.pk:
+                raise ValidationError({'employee': ['You can only request your own advance.']})
+            if fields.get('status', 'PENDING') != 'PENDING':
+                raise ValidationError({'status': ['Approval permission is required.']})
             initial_status = Advance.Status.PENDING
-
-        amount_raw = request.data.get('amount')
-        if not amount_raw:
-            return Response(
-                {'success': False, 'error': {'message': 'Advance amount is required.'}},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        try:
-            amount = Decimal(str(amount_raw))
-            if amount <= 0:
-                raise ValueError
-        except (ValueError, TypeError):
-            return Response(
-                {'success': False, 'error': {'message': 'Invalid advance amount.'}},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        reason = request.data.get('reason', '')
-        repayment_months = int(request.data.get('repayment_months', 1) or 1)
-        monthly_deduction = amount / max(1, repayment_months)
-
+        amount = fields['amount']
         adv = Advance.objects.create(
-            business=business,
-            employee=employee,
-            amount=amount,
-            remaining_balance=amount,
-            monthly_deduction=monthly_deduction,
-            reason=reason,
-            status=initial_status,
-            approved_by=request.user if initial_status != Advance.Status.PENDING else None,
-            approved_at=timezone.now() if initial_status != Advance.Status.PENDING else None
+            business=business, employee=employee, amount=amount, remaining_balance=amount,
+            monthly_deduction=fields['monthly_deduction'], reason=fields['reason'], status=initial_status,
+            approved_by=request.user if initial_status == Advance.Status.APPROVED else None,
+            approved_at=timezone.now() if initial_status == Advance.Status.APPROVED else None,
         )
 
         # Send Notifications
@@ -152,7 +123,7 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                 title="New Advance Request",
                 message=f"{employee.full_name} has requested a salary advance of ₹{amount:,.2f}.",
                 notif_type='PAYROLL',
-                exclude_user=request.user,
+                exclude_user=request.user, employee=employee,
                 data={'advance_id': str(adv.id), 'employee_id': str(employee.id), 'amount': str(adv.amount)}
             )
             notify_employee(
@@ -223,16 +194,15 @@ class AdvanceViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         return Response({'success': True, 'data': AdvanceSerializer(adv).data})
 
 
-class LoanViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+@extend_schema_view(list=extend_schema(parameters=[StaffQuery]))
+class LoanViewSet(FinanceRequestViewSet):
     serializer_class = LoanSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['advance.view'], 'write': ['advance.approve'], 'create': ['advance.request'], 'request_advance': ['advance.request']}
     queryset = Loan.objects.select_related('employee').prefetch_related('repayments').order_by('-created_at', 'pk')
-    filterset_fields = ['employee', 'status']
 
     @action(detail=True, methods=['patch', 'post'])
+    @transaction.atomic
     def approve(self, request, pk=None):
-        loan = self.get_object()
+        loan = self._pending()
         loan.status = Loan.Status.ACTIVE
         loan.approved_by = request.user
         loan.disbursed_at = timezone.now()
@@ -240,16 +210,15 @@ class LoanViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         return Response({'success': True, 'data': LoanSerializer(loan).data})
 
 
-class ReimbursementViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+@extend_schema_view(list=extend_schema(parameters=[StaffQuery]))
+class ReimbursementViewSet(FinanceRequestViewSet):
     serializer_class = ReimbursementSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['advance.view'], 'write': ['advance.approve'], 'create': ['advance.request'], 'request_advance': ['advance.request']}
     queryset = Reimbursement.objects.select_related('employee').order_by('-submitted_at', 'pk')
-    filterset_fields = ['employee', 'status']
 
     @action(detail=True, methods=['patch', 'post'])
+    @transaction.atomic
     def approve(self, request, pk=None):
-        rb = self.get_object()
+        rb = self._pending()
         rb.status = Reimbursement.Status.APPROVED
         rb.approved_by = request.user
         rb.save(update_fields=['status', 'approved_by', 'updated_at'])

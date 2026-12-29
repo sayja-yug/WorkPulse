@@ -8,7 +8,6 @@ import {
   Briefcase,
   CalendarCheck2,
   Clock,
-  Calendar,
   CalendarOff,
   Banknote,
   HandCoins,
@@ -23,8 +22,8 @@ import { OnboardingProgress } from '../components/employees/OnboardingProgress';
 import { Modal } from '../components/ui/Modal';
 import { Loader } from '../components/ui/Loader';
 import { Badge } from '../components/ui/Badge';
-import { formatDate, formatINR, formatTime, getAgeInfo } from '../utils/formatters';
-import { calculateWorkHoursSummary } from '../utils/workHours';
+import { formatDate, formatINR, getAgeInfo } from '../utils/formatters';
+import { AttendancePanel } from '../components/AttendancePanel';
 const profileFields = [
   ['first_name', 'First name', 'text'], ['last_name', 'Last name', 'text'], ['email', 'Email', 'email'],
   ['phone', 'Phone', 'tel'], ['joining_date', 'Joining date', 'date'], ['date_of_birth', 'Date of birth', 'date'],
@@ -63,7 +62,6 @@ export const EmployeeProfile = () => {
 
   const [activeTab, setActiveTab] = useState('overview');
   const [employee, setEmployee] = useState(null);
-  const [attendance, setAttendance] = useState([]);
   const [shifts, setShifts] = useState([]);
   const [leaves, setLeaves] = useState([]);
   const [earnings, setEarnings] = useState(null);
@@ -74,7 +72,7 @@ export const EmployeeProfile = () => {
   const [tabLoading, setTabLoading] = useState(false);
 
   const [editing, setEditing] = useState(false);
-  const [editForm, setEditForm] = useState({});
+  const [editForm, setEditForm] = useState(/** @type {Record<string, string | number>} */ ({}));
   const [saving, setSaving] = useState(false);
 
   const fetchEmployee = async () => {
@@ -97,15 +95,11 @@ export const EmployeeProfile = () => {
 
   // Fetch tab-specific data lazily when tab changes
   useEffect(() => {
-    if (!id) return;
+    if (!id || activeTab === 'attendance') return;
     const fetchTab = async () => {
       setTabLoading(true);
       try {
-        if (activeTab === 'attendance') {
-          const res = await api.get('/attendance/', { params: { employee: id } });
-          const d = res.data?.data || res.data?.results || [];
-          setAttendance(Array.isArray(d) ? d : []);
-        } else if (activeTab === 'shifts') {
+        if (activeTab === 'shifts') {
           const res = await api.get('/shifts/assignments/', { params: { employee: id } });
           const d = res.data?.data || res.data?.results || [];
           setShifts(Array.isArray(d) ? d : []);
@@ -334,121 +328,7 @@ export const EmployeeProfile = () => {
             <div><p className="text-slate-400 font-bold text-[10px] uppercase">Field Staff</p><p className="font-semibold mt-1">{employee.is_field_employee ? 'Yes' : 'No'}</p></div>
           </div>
         ) : activeTab === 'attendance' ? (
-          (() => {
-            const todayStr = new Date().toLocaleDateString('en-CA');
-            const todayRec = attendance.find((a) => a.date === todayStr);
-            const isPunchedInToday = !!(todayRec && todayRec.check_in && !todayRec.check_out);
-            const summary = calculateWorkHoursSummary(attendance, todayRec);
-
-            return (
-              <div className="space-y-4">
-                {/* 3-Metric Cumulative Working Hours Header Strip */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Today&apos;s Hours</span>
-                      <span className={`w-2 h-2 rounded-full ${isPunchedInToday ? 'bg-zinc-950 animate-pulse' : 'bg-zinc-400'}`} />
-                    </div>
-                    <p className="text-2xl font-mono font-black text-zinc-950 mt-1">
-                      {summary.todayFormatted}
-                    </p>
-                    <span className="text-xs text-zinc-500 mt-0.5 block">{summary.todayText}</span>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Weekly Hours</span>
-                      <Calendar className="w-4 h-4 text-zinc-500" />
-                    </div>
-                    <p className="text-2xl font-mono font-black text-zinc-950 mt-1">
-                      {summary.weeklyFormatted}
-                    </p>
-                    <span className="text-xs text-zinc-500 mt-0.5 block">{summary.weeklyText} &bull; {summary.weekLabel}</span>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Monthly Hours</span>
-                      <Clock className="w-4 h-4 text-zinc-500" />
-                    </div>
-                    <p className="text-2xl font-mono font-black text-zinc-950 mt-1">
-                      {summary.monthlyFormatted}
-                    </p>
-                    <span className="text-xs text-zinc-500 mt-0.5 block">{summary.monthlyText} &bull; {summary.monthLabel}</span>
-                  </div>
-                </div>
-
-                {hasPermission('attendance.mark') && !employee.deactivated_on && (
-                  <div className="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-200">
-                    <div>
-                      <span className="text-xs font-semibold text-slate-700">
-                        {isPunchedInToday
-                          ? `${employee.first_name} is currently Punched In (since ${formatTime(todayRec.check_in)})`
-                          : `Record Live Punch for ${employee.first_name}`}
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
-                      {!isPunchedInToday ? (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.post('/attendance/punch-employee/', { employee_id: id, action: 'IN' });
-                            const res = await api.get('/attendance/', { params: { employee: id } });
-                            setAttendance(res.data?.data || res.data?.results || []);
-                          }}
-                          className="px-3.5 py-1.5 bg-zinc-950 hover:bg-black text-white    rounded-lg text-xs font-bold shadow-xs"
-                        >
-                          Punch In (PI)
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.post('/attendance/punch-employee/', { employee_id: id, action: 'OUT' });
-                            const res = await api.get('/attendance/', { params: { employee: id } });
-                            setAttendance(res.data?.data || res.data?.results || []);
-                          }}
-                          className="px-3.5 py-1.5 bg-zinc-200 hover:bg-zinc-300   text-zinc-900  rounded-lg text-xs font-bold shadow-xs"
-                        >
-                          Punch Out (PO)
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {attendance.length === 0 ? (
-                  <p className="text-xs text-zinc-500">No attendance punch logs for this employee yet.</p>
-                ) : (
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-zinc-200  text-zinc-500 uppercase text-[11px]">
-                        <th className="py-2">Date</th>
-                        <th className="py-2">Punch In</th>
-                        <th className="py-2">Punch Out</th>
-                        <th className="py-2">Hours</th>
-                        <th className="py-2">Punch Logs</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100 ">
-                      {attendance.map((a) => (
-                        <tr key={a.id}>
-                          <td className="py-2.5 font-semibold text-zinc-900 ">{formatDate(a.date)}</td>
-                          <td className="py-2.5 font-mono text-zinc-700 ">{formatTime(a.check_in)}</td>
-                          <td className="py-2.5 font-mono text-zinc-700 ">{formatTime(a.check_out)}</td>
-                          <td className="py-2.5 text-zinc-700 ">{a.working_hours || '-'}</td>
-                          <td className="py-2.5 font-mono text-[11px] text-zinc-500">
-                            {Array.isArray(a.punches) && a.punches.length > 0
-                              ? a.punches.map((p) => `${p.punch_type === 'CHECK_IN' ? 'PI' : 'PO'}: ${formatTime(p.timestamp)}`).join(' â€¢ ')
-                              : `${a.check_in ? `PI: ${formatTime(a.check_in)}` : ''}${a.check_out ? ` â€¢ PO: ${formatTime(a.check_out)}` : ''}` || '-'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            );
-          })()
+          <AttendancePanel key={id} employee={id} />
         ) : activeTab === 'shifts' ? (
           shifts.length === 0 ? <p className="text-xs text-zinc-500">No shift assignments recorded.</p> : (
             <div className="space-y-2 text-xs">{shifts.map((s) => (
@@ -473,15 +353,15 @@ export const EmployeeProfile = () => {
               <section className="space-y-2 text-sm">
                 <h3 className="font-semibold">Estimated monthly earnings</h3>
                 {!earnings ? <p>Could not load earnings.</p>
-                  : earnings.missing_rate ? <p>Set the employee’s hourly rate to calculate earnings.</p>
+                  : earnings.missing_rate ? <p>Set the employeeâ€™s hourly rate to calculate earnings.</p>
                   : !earnings.months.length ? <p>No attendance recorded yet.</p>
                   : <>
                     <p className="text-xs text-zinc-500">Based on the current rate of {formatINR(earnings.rate)}/hr, before deductions.</p>
                     {earnings.months.map(m => (
                       <div key={m.month} className="rounded-lg border border-zinc-200 p-3">
                         <div className="flex justify-between font-semibold"><span>{m.month}</span><span>{formatINR(m.gross)}</span></div>
-                        <p>{m.regular} regular hrs · {formatINR(m.basic)}</p>
-                        {m.overtime > 0 && <p>{m.overtime} overtime hrs · {formatINR(m.overtime_pay)}</p>}
+                        <p>{m.regular} regular hrs Â· {formatINR(m.basic)}</p>
+                        {m.overtime > 0 && <p>{m.overtime} overtime hrs Â· {formatINR(m.overtime_pay)}</p>}
                         {m.assumed > 0 && <p className="text-xs text-amber-700">Standard hours assumed for {m.assumed} manual entries.</p>}
                         {m.incomplete > 0 && <p className="text-xs text-amber-700">Excluded {m.incomplete} entries with missing or invalid times.</p>}
                       </div>

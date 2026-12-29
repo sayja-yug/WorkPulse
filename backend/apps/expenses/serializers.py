@@ -1,7 +1,9 @@
 import uuid
-from decimal import Decimal
+
 from rest_framework import serializers
+
 from .models import ExpenseCategory, Expense, CashTransaction
+from .services import CashbookService
 
 
 class ExpenseCategorySerializer(serializers.ModelSerializer):
@@ -11,7 +13,40 @@ class ExpenseCategorySerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'business', 'created_at', 'updated_at']
 
 
-class ExpenseSerializer(serializers.ModelSerializer):
+class BusinessCategoryField(serializers.PrimaryKeyRelatedField):
+    def get_queryset(self):
+        business = getattr(self.context.get('request'), 'business', None)
+        return ExpenseCategory.objects.filter(business=business) if business else ExpenseCategory.objects.none()
+
+
+class CashCategoryField(BusinessCategoryField):
+    def to_internal_value(self, data):
+        try:
+            category_id = uuid.UUID(str(data))
+        except (ValueError, TypeError):
+            if not isinstance(data, str):
+                self.fail('incorrect_type', data_type=type(data).__name__)
+            # Older clients send a category code or name instead of its UUID.
+            categories = self.get_queryset()
+            for lookup in ('code__iexact', 'name__iexact'):
+                matches = list(categories.filter(**{lookup: data})[:2])
+                if len(matches) > 1:
+                    raise serializers.ValidationError('Multiple categories match. Use a category ID.')
+                if matches:
+                    return matches[0]
+            raise serializers.ValidationError('Unknown expense category.')
+        return super().to_internal_value(category_id)
+
+
+class PositiveAmountSerializer(serializers.ModelSerializer):
+    def validate_amount(self, amount):
+        if amount <= 0:
+            raise serializers.ValidationError('Enter a positive amount.')
+        return amount
+
+
+class ExpenseSerializer(PositiveAmountSerializer):
+    category = BusinessCategoryField(pk_field=serializers.UUIDField())
     category_name = serializers.CharField(source='category.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.full_name', read_only=True)
 
@@ -21,38 +56,13 @@ class ExpenseSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'business', 'created_by', 'approved_by', 'created_at', 'updated_at']
 
 
-class CashTransactionSerializer(serializers.ModelSerializer):
+class CashTransactionSerializer(PositiveAmountSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.full_name', read_only=True)
-    category = serializers.PrimaryKeyRelatedField(
-        queryset=ExpenseCategory.objects.all(),
-        required=False,
-        allow_null=True
-    )
+    category = CashCategoryField(required=False, allow_null=True)
 
-    def validate_amount(self, amount):
-        if amount <= 0:
-            raise serializers.ValidationError('Enter a positive amount.')
-        return amount
-
-    def to_internal_value(self, data):
-        categories = ExpenseCategory.objects.filter(business=self.context['request'].business)
-        self.fields['category'].queryset = categories
-        data = data.copy() if hasattr(data, 'copy') else dict(data)
-        cat_val = data.get('category')
-        if cat_val:
-            try:
-                uuid.UUID(str(cat_val))
-            except (ValueError, TypeError):
-                # If a string code like 'OFFICE_SUPPLIES' is passed, resolve to category UUID or None
-                cat_obj = categories.filter(code__iexact=str(cat_val)).first()
-                if not cat_obj:
-                    cat_obj = categories.filter(name__icontains=str(cat_val)).first()
-                data['category'] = str(cat_obj.id) if cat_obj else None
-        else:
-            data['category'] = None
-
-        return super().to_internal_value(data)
+    def create(self, validated_data):
+        return CashbookService.record_transaction(tx_type=validated_data.pop('type'), **validated_data)
 
     class Meta:
         model = CashTransaction

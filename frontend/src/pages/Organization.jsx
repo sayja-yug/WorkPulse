@@ -20,6 +20,8 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { Pagination } from '../components/ui/Pagination';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { formatDate } from '../utils/formatters';
@@ -40,22 +42,31 @@ import {
 const ALL_WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 export const Organization = () => {
+  const { business } = useAuth();
+  return <CompanyOrganization key={business?.id} />;
+};
+
+const CompanyOrganization = () => {
   const { business, hasPermission } = useAuth();
-  const canReadStaff = hasPermission('employee.view');
-  const canAssignManager = hasPermission('role.assign');
-  const canReadAttendance = hasPermission('attendance.view');
   const { canManageBranches, isBranchManagerStrict } = usePermissions();
+  const canReadStaff = hasPermission('employee.view');
+  const canAssignManager = hasPermission('role.assign') && hasPermission('business.update') && !isBranchManagerStrict;
+  const canReadAttendance = hasPermission('attendance.view');
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('profile');
-  const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState(false);
 
   // Data states
   const [bizDetail, setBizDetail] = useState(null);
-  const [branches, setBranches] = useState([]);
-  const [departments, setDepartments] = useState([]);
-  const [designations, setDesignations] = useState([]);
-  const [holidays, setHolidays] = useState([]);
-  const [allEmployees, setAllEmployees] = useState([]);
+  const branchPage = useRecordPage('/branches/');
+  const deptPage = useRecordPage('/branches/departments/');
+  const titlePage = useRecordPage('/branches/designations/');
+  const holidayPage = useRecordPage('/attendance/holidays/', canReadAttendance);
+  const current = { branches: branchPage, departments: deptPage, designations: titlePage, holidays: holidayPage }[activeTab];
+  const branches = branchPage.rows;
+  const departments = deptPage.rows;
+  const designations = titlePage.rows;
+  const holidays = holidayPage.rows;
   const [workingDays, setWorkingDays] = useState(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
 
   // Modals & form states
@@ -64,16 +75,16 @@ export const Organization = () => {
 
   const [showBranchModal, setShowBranchModal] = useState(false);
   const [editingBranch, setEditingBranch] = useState(null);
-  const [branchForm, setBranchForm] = useState({ name: '', code: '', address: '', city: '', state: '', geofence_radius: 200, manager_id: '' });
+  const [branchForm, setBranchForm] = useState({ name: '', code: '', address: '', city: '', state: '', geofence_radius: 200, manager_id: '', manager_label: '' });
   const [selectedBranch, setSelectedBranch] = useState(null);
-  const [branchEmployees, setBranchEmployees] = useState([]);
+
   const [showBranchEmployees, setShowBranchEmployees] = useState(false);
 
   const [showDeptModal, setShowDeptModal] = useState(false);
   const [editingDept, setEditingDept] = useState(null);
   const [deptForm, setDeptForm] = useState({ name: '', code: '' });
   const [deptUsersModal, setDeptUsersModal] = useState(null);
-  const [deptUsers, setDeptUsers] = useState([]);
+
 
   const [showDesigModal, setShowDesigModal] = useState(false);
   const [desigForm, setDesigForm] = useState({ name: '', level: 1 });
@@ -108,57 +119,24 @@ export const Organization = () => {
     return fallback;
   };
 
-  const fetchAll = async () => {
-    try {
-      setLoading(true);
-      const calls = [
-        api.get('/branches/'),
-        api.get('/branches/departments/'),
-        api.get('/branches/designations/'),
-        api.get('/attendance/holidays/'),
-        canReadStaff ? api.get('/employees/') : Promise.resolve({ data: [] }),
-      ];
-      if (business?.id) {
-        calls.push(api.get(`/businesses/${business.id}/`));
-      }
-      const results = await Promise.allSettled(calls);
-
-      if (results[0].status === 'fulfilled') {
-        const d = results[0].value.data?.data || results[0].value.data?.results || [];
-        setBranches(Array.isArray(d) ? d : []);
-      }
-      if (results[1].status === 'fulfilled') {
-        const d = results[1].value.data?.data || results[1].value.data?.results || [];
-        setDepartments(Array.isArray(d) ? d : []);
-      }
-      if (results[2].status === 'fulfilled') {
-        const d = results[2].value.data?.data || results[2].value.data?.results || [];
-        setDesignations(Array.isArray(d) ? d : []);
-      }
-      if (results[3].status === 'fulfilled') {
-        const d = results[3].value.data?.data || results[3].value.data?.results || [];
-        setHolidays(Array.isArray(d) ? d : []);
-      }
-      if (results[4] && results[4].status === 'fulfilled') {
-        const d = results[4].value.data?.data || results[4].value.data?.results || [];
-        setAllEmployees(Array.isArray(d) ? d : []);
-      }
-      if (results[5] && results[5].status === 'fulfilled') {
-        const b = results[5].value.data?.data || results[5].value.data;
-        setBizDetail(b);
-        if (Array.isArray(b?.working_days)) {
-          setWorkingDays(b.working_days);
-        }
-      } else if (business) {
-        setBizDetail(business);
-      }
-    } finally {
-      setLoading(false);
-    }
+  const managers = useRecordPage('/branches/manager-options/', canAssignManager && showBranchModal);
+  const branchStaff = useRecordPage(`/employees/?branch=${selectedBranch?.id}`, canReadStaff && !!selectedBranch && showBranchEmployees);
+  const deptStaff = useRecordPage(`/employees/?department=${deptUsersModal?.id}`, canReadStaff && !!deptUsersModal);
+  const displayDays = company => ALL_WEEKDAYS.filter(day =>
+    company?.working_days?.some(value => value === day || value === day.slice(0, 3))
+  );
+  const applyCompany = company => {
+    setBizDetail(company);
+    setWorkingDays(displayDays(company));
   };
-
   useEffect(() => {
-    fetchAll();
+    if (!business?.id) return;
+    const controller = new AbortController();
+    setProfileError(false);
+    api.get(`/businesses/${business.id}/`, { businessId: business.id, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) applyCompany(data.data ?? data); })
+      .catch(() => { if (!controller.signal.aborted) setProfileError(true); });
+    return () => controller.abort();
   }, [business?.id]);
 
   // 1. Business Profile Save
@@ -180,9 +158,9 @@ export const Organization = () => {
     e.preventDefault();
     try {
       setSubmitting(true);
-      await api.patch(`/businesses/${(bizDetail || business).id}/`, bizForm);
+      const response = await api.patch(`/businesses/${(bizDetail || business).id}/`, bizForm);
       setShowBizEdit(false);
-      await fetchAll();
+      applyCompany(response.data.data);
     } catch (err) {
       alert(parseApiError(err, 'Failed to update business profile'));
     } finally {
@@ -201,6 +179,7 @@ export const Organization = () => {
       state: '',
       geofence_radius: 200,
       manager_id: '',
+      manager_label: '',
     });
     setShowBranchModal(true);
   };
@@ -215,6 +194,7 @@ export const Organization = () => {
       state: b.state || '',
       geofence_radius: b.geofence_radius || 200,
       manager_id: b.manager?.user_id || b.manager?.employee_id || '',
+      manager_label: b.manager_name || '',
     });
     setShowBranchModal(true);
   };
@@ -224,6 +204,7 @@ export const Organization = () => {
     try {
       setSubmitting(true);
       const payload = { ...branchForm };
+      delete payload.manager_label;
       if (!canAssignManager || (editingBranch && String(payload.manager_id || '') === String(editingBranch.manager?.user_id || ''))) {
         delete payload.manager_id;
       } else if (!payload.manager_id) {
@@ -235,7 +216,7 @@ export const Organization = () => {
         await api.post('/branches/', payload);
       }
       setShowBranchModal(false);
-      await fetchAll();
+      branchPage.refresh();
     } catch (err) {
       alert(parseApiError(err, 'Failed to save branch'));
     } finally {
@@ -248,23 +229,16 @@ export const Organization = () => {
     if (!window.confirm(`Are you sure you want to ${action} branch "${b.name}"?`)) return;
     try {
       await api.patch(`/branches/${b.id}/`, { is_active: b.is_active === false });
-      await fetchAll();
+      branchPage.refresh();
     } catch (err) {
       alert(parseApiError(err, `Failed to ${action} branch`));
     }
   };
 
-  const handleViewBranchEmployees = async (branch) => {
-    try {
-      setSelectedBranch(branch);
-      setShowBranchEmployees(true);
-      const res = await api.get(`/employees/?branch=${branch.id}`);
-      const list = res.data?.data || res.data?.results || res.data || [];
-      setBranchEmployees(Array.isArray(list) ? list : []);
-    } catch (err) {
-      console.warn('Could not load branch employees', err);
-      setBranchEmployees([]);
-    }
+  const handleViewBranchEmployees = (branch) => {
+    setSelectedBranch(branch);
+    branchStaff.setPage(1);
+    setShowBranchEmployees(true);
   };
 
   // 3. Department Actions
@@ -290,7 +264,7 @@ export const Organization = () => {
         await api.post('/branches/departments/', deptForm);
       }
       setShowDeptModal(false);
-      await fetchAll();
+      deptPage.refresh();
     } catch (err) {
       alert(parseApiError(err, 'Failed to save department'));
     } finally {
@@ -298,16 +272,9 @@ export const Organization = () => {
     }
   };
 
-  const handleViewDeptUsers = async (dept) => {
-    try {
-      setDeptUsersModal(dept);
-      const res = await api.get(`/employees/?department=${dept.id}`);
-      const list = res.data?.data || res.data?.results || res.data || [];
-      setDeptUsers(Array.isArray(list) ? list : []);
-    } catch (err) {
-      console.warn('Could not load dept users', err);
-      setDeptUsers([]);
-    }
+  const handleViewDeptUsers = (dept) => {
+    deptStaff.setPage(1);
+    setDeptUsersModal(dept);
   };
 
   // 4. Designation Actions
@@ -318,7 +285,7 @@ export const Organization = () => {
       await api.post('/branches/designations/', desigForm);
       setShowDesigModal(false);
       setDesigForm({ name: '', level: 1 });
-      await fetchAll();
+      titlePage.refresh();
     } catch (err) {
       alert(parseApiError(err, 'Failed to add designation'));
     } finally {
@@ -337,11 +304,11 @@ export const Organization = () => {
     e.preventDefault();
     try {
       setSubmitting(true);
-      await api.patch(`/businesses/${(bizDetail || business).id}/`, {
+      const response = await api.patch(`/businesses/${(bizDetail || business).id}/`, {
         working_days: workingDays,
       });
       setShowWorkingDaysModal(false);
-      await fetchAll();
+      applyCompany(response.data.data);
     } catch (err) {
       alert(parseApiError(err, 'Failed to update working days'));
     } finally {
@@ -357,7 +324,7 @@ export const Organization = () => {
       await api.post('/attendance/holidays/', holidayForm);
       setShowHolidayModal(false);
       setHolidayForm({ name: '', date: '', type: 'PUBLIC' });
-      await fetchAll();
+      holidayPage.refresh();
     } catch (err) {
       alert(parseApiError(err, 'Failed to add holiday'));
     } finally {
@@ -367,12 +334,12 @@ export const Organization = () => {
 
   const tabs = [
     { id: 'profile', label: 'Business Profile', icon: Building2 },
-    { id: 'branches', label: 'Branches', icon: MapPin, count: branches.length },
-    { id: 'departments', label: 'Departments', icon: Users, count: departments.length },
-    { id: 'designations', label: 'Designations', icon: Briefcase, count: designations.length },
+    { id: 'branches', label: 'Branches', icon: MapPin, count: branchPage.count ?? 0 },
+    { id: 'departments', label: 'Departments', icon: Users, count: deptPage.count ?? 0 },
+    { id: 'designations', label: 'Designations', icon: Briefcase, count: titlePage.count ?? 0 },
     { id: 'working_days', label: 'Working Days', icon: Calendar },
-    { id: 'holidays', label: 'Holidays', icon: Sparkles, count: holidays.length },
-  ];
+    { id: 'holidays', label: 'Holidays', icon: Sparkles, count: holidayPage.count ?? 0 },
+  ].filter(tab => tab.id !== 'holidays' || canReadAttendance);
 
   const currentBizName = bizDetail?.name || business?.name || 'Company Profile';
 
@@ -421,15 +388,15 @@ export const Organization = () => {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-5 border-t border-zinc-100">
           <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
             <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Locations</span>
-            <span className="text-sm font-black text-zinc-950 mt-0.5 block">{branches.length} Branches</span>
+            <span className="text-sm font-black text-zinc-950 mt-0.5 block">{branchPage.count ?? 0} Branches</span>
           </div>
           <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
             <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Departments</span>
-            <span className="text-sm font-black text-zinc-950 mt-0.5 block">{departments.length} Divisions</span>
+            <span className="text-sm font-black text-zinc-950 mt-0.5 block">{deptPage.count ?? 0} Divisions</span>
           </div>
           <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
             <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Job Titles</span>
-            <span className="text-sm font-black text-zinc-950 mt-0.5 block">{designations.length} Designations</span>
+            <span className="text-sm font-black text-zinc-950 mt-0.5 block">{titlePage.count ?? 0} Designations</span>
           </div>
           <div className="px-3.5 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200/80">
             <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">Operating Schedule</span>
@@ -464,7 +431,8 @@ export const Organization = () => {
         ))}
       </div>
 
-      {loading ? (
+      {profileError && <p role="alert">Unable to load the company profile.</p>}
+      {current?.error ? <p role="alert">Unable to load this list.</p> : current?.loading || (!bizDetail && !profileError) ? (
         <Loader message="Loading organization details..." />
       ) : activeTab === 'profile' ? (
         /* ---------------------------------------------------- */
@@ -550,7 +518,7 @@ export const Organization = () => {
           <div className="space-y-6">
             <Card>
               <CardHeader>
-                <CardTitle className="text-sm">Operating Branches ({branches.length})</CardTitle>
+                <CardTitle className="text-sm">Operating Branches ({branchPage.count ?? 0})</CardTitle>
                 <CardDescription>Configured facility locations</CardDescription>
               </CardHeader>
               <CardContent className="space-y-2.5">
@@ -573,7 +541,7 @@ export const Organization = () => {
                   onClick={() => setActiveTab('branches')}
                   className="w-full text-center py-2 text-xs font-bold text-zinc-900 hover:underline flex items-center justify-center gap-1 mt-2 cursor-pointer"
                 >
-                  <span>View All {branches.length} Branches</span>
+                  <span>View All {branchPage.count ?? 0} Branches</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </CardContent>
@@ -620,7 +588,7 @@ export const Organization = () => {
         <Card>
           <CardHeader className="justify-between">
             <div>
-              <CardTitle>{isBranchManagerStrict ? 'Your Managed Branch' : 'Company Branches'} ({branches.length})</CardTitle>
+              <CardTitle>{isBranchManagerStrict ? 'Your Managed Branch' : 'Company Branches'} ({branchPage.count ?? 0})</CardTitle>
               <CardDescription>
                 {isBranchManagerStrict
                   ? 'Overview of your assigned operating branch, geofence radius, and location details'
@@ -744,7 +712,7 @@ export const Organization = () => {
         <Card>
           <CardHeader className="justify-between">
             <div>
-              <CardTitle>Departments &amp; Divisions ({departments.length})</CardTitle>
+              <CardTitle>Departments &amp; Divisions ({deptPage.count ?? 0})</CardTitle>
               <CardDescription>Departmental division codes and employee groupings</CardDescription>
             </div>
             {canManageBranches && (<Button
@@ -792,7 +760,7 @@ export const Organization = () => {
         <Card>
           <CardHeader className="justify-between">
             <div>
-              <CardTitle>Designations &amp; Roles ({designations.length})</CardTitle>
+              <CardTitle>Designations &amp; Roles ({titlePage.count ?? 0})</CardTitle>
               <CardDescription>Hierarchy levels, seniority bands, and job titles</CardDescription>
             </div>
             {canManageBranches && (<Button
@@ -841,7 +809,7 @@ export const Organization = () => {
             {canManageBranches && (<Button
               variant="primary"
               size="sm"
-              onClick={() => setShowWorkingDaysModal(true)}
+              onClick={() => { setWorkingDays(displayDays(bizDetail)); setShowWorkingDaysModal(true); }}
             >
               Configure Schedule
             </Button>)}
@@ -877,7 +845,7 @@ export const Organization = () => {
         <Card>
           <CardHeader className="justify-between">
             <div>
-              <CardTitle>Company Holidays Calendar ({holidays.length})</CardTitle>
+              <CardTitle>Company Holidays Calendar ({holidayPage.count ?? 0})</CardTitle>
               <CardDescription>Scheduled public, national, and company holidays</CardDescription>
             </div>
             {hasPermission('attendance.mark') && (<Button
@@ -924,6 +892,7 @@ export const Organization = () => {
       )}
 
       {/* ---------------------------------------------------- */}
+      {current?.pagination && <Pagination {...current.pagination} />}
       {/* MODALS: Clean, Standardized Components               */}
       {/* ---------------------------------------------------- */}
 
@@ -1047,18 +1016,20 @@ export const Organization = () => {
             </label>
             <select
               value={branchForm.manager_id || ''}
-              onChange={(e) => setBranchForm({ ...branchForm, manager_id: e.target.value })}
+              onChange={(e) => setBranchForm({ ...branchForm, manager_id: e.target.value, manager_label: e.target.selectedOptions[0]?.text })}
               className="w-full px-3 py-2 text-xs border border-zinc-200 rounded-lg bg-white text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900 font-medium"
             >
               <option value="">No Manager Assigned (Unassigned)</option>
-              {allEmployees.map((emp) => (
-                <option key={emp.id} value={emp.user || emp.id}>
-                  {emp.full_name} ({emp.employee_code}) {emp.email ? `— ${emp.email}` : ''}
-                </option>
+              {branchForm.manager_id && !managers.rows.some(m => m.id === branchForm.manager_id) &&
+                <option value={branchForm.manager_id}>{branchForm.manager_label || editingBranch?.manager_name}</option>}
+              {managers.rows.map(m => (
+                <option key={m.id} value={m.id}>{m.full_name || m.email} ({m.email})</option>
               ))}
             </select>
+            {managers.error && <p role="alert">Could not load managers.</p>}
+            {managers.pagination && <Pagination {...managers.pagination} />}
             <p className="text-[10px] text-zinc-500 mt-1">
-              Designate which manager leads this branch. The Branch Manager will only have authority over candidates in this branch.
+              This changes the manager assignment. Use an employee transfer to change their work branch.
             </p>
           </div>}
 
@@ -1157,12 +1128,12 @@ export const Organization = () => {
 
             {showBranchEmployees && (
               <div className="pt-3 border-t border-zinc-100">
-                <p className="font-bold text-zinc-900 mb-2">Branch Employee List ({branchEmployees.length})</p>
-                {branchEmployees.length === 0 ? (
+                <p className="font-bold text-zinc-900 mb-2">Branch Employee List ({branchStaff.count ?? 0})</p>
+                {branchStaff.loading ? <Loader /> : branchStaff.error ? <p role="alert">Unable to load staff.</p> : branchStaff.rows.length === 0 ? (
                   <p className="text-zinc-500">No employees assigned to this branch.</p>
                 ) : (
                   <div className="max-h-48 overflow-y-auto divide-y divide-zinc-200 border border-zinc-200 rounded-xl">
-                    {branchEmployees.map((emp) => (
+                    {branchStaff.rows.map((emp) => (
                       <div key={emp.id} className="p-2.5 flex justify-between items-center text-xs">
                         <span className="font-bold text-zinc-900">{emp.full_name || `${emp.first_name} ${emp.last_name}`}</span>
                         <span className="font-mono text-zinc-500 font-semibold">{emp.employee_code}</span>
@@ -1170,6 +1141,7 @@ export const Organization = () => {
                     ))}
                   </div>
                 )}
+                {branchStaff.pagination && <Pagination {...branchStaff.pagination} />}
               </div>
             )}
           </div>
@@ -1216,11 +1188,11 @@ export const Organization = () => {
         title={`Assigned Users — ${deptUsersModal?.name || ''}`}
       >
         <div className="text-xs">
-          {deptUsers.length === 0 ? (
+          {deptStaff.loading ? <Loader /> : deptStaff.error ? <p role="alert">Unable to load staff.</p> : deptStaff.rows.length === 0 ? (
             <p className="text-zinc-500">No users assigned to this department.</p>
           ) : (
             <div className="max-h-60 overflow-y-auto divide-y divide-zinc-200 border border-zinc-200 rounded-xl">
-              {deptUsers.map((u) => (
+              {deptStaff.rows.map((u) => (
                 <div key={u.id} className="p-3 flex justify-between items-center">
                   <span className="font-bold text-zinc-900">{u.full_name || `${u.first_name} ${u.last_name}`}</span>
                   <span className="text-zinc-500 font-medium">{u.email}</span>
@@ -1228,6 +1200,7 @@ export const Organization = () => {
               ))}
             </div>
           )}
+          {deptStaff.pagination && <Pagination {...deptStaff.pagination} />}
         </div>
       </Modal>
 
@@ -1268,7 +1241,7 @@ export const Organization = () => {
       {/* Modal 7: Configure Working Days */}
       <Modal
         isOpen={showWorkingDaysModal}
-        onClose={() => setShowWorkingDaysModal(false)}
+        onClose={() => { setWorkingDays(displayDays(bizDetail)); setShowWorkingDaysModal(false); }}
         title="Configure Working Days"
       >
         <form onSubmit={handleSaveWorkingDays} className="space-y-4">
@@ -1293,7 +1266,7 @@ export const Organization = () => {
           </div>
 
           <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-2.5">
-            <Button variant="outline" size="sm" onClick={() => setShowWorkingDaysModal(false)}>
+            <Button variant="outline" size="sm" onClick={() => { setWorkingDays(displayDays(bizDetail)); setShowWorkingDaysModal(false); }}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" size="sm" isLoading={submitting}>

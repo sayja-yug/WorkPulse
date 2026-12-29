@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { payrollError } from '../api/payroll';
+import { Pagination } from '../components/ui/Pagination';
+import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotification } from '../context/NotificationContext';
 import {
@@ -22,13 +26,29 @@ import { formatINR, formatDate } from '../utils/formatters';
 import { HelpButton } from '../components/ui/HelpButton';
 
 export const Advances = () => {
+  const { business, user } = useAuth();
+  return <AdvanceWorkspace key={business?.id + ':' + user?.id} />;
+};
+
+const AdvanceWorkspace = () => {
   const { isEmployee, canApproveAdvances, hasPermission } = usePermissions();
   const { toast, confirm } = useNotification();
+  const grant = !isEmployee && canApproveAdvances && hasPermission('employee.view');
 
-  const [advances, setAdvances] = useState([]);
-  const [employeesList, setEmployeesList] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [showLoans, setShowLoans] = useState(false);
+  const [search, setSearch] = useState('');
+  const [term, setTerm] = useState('');
+  const records = useRecordPage('/advances/', hasPermission('advance.view'));
+  const loans = useRecordPage('/advances/loans/', showLoans);
+  const staff = useRecordPage('/employees/?status=ACTIVE&search=' + encodeURIComponent(term), showModal && grant);
+  const { rows: advances, loading, refresh: fetchAdvances } = records;
+  const employeesList = staff.rows;
+
+  useEffect(() => {
+    const timer = setTimeout(() => { setTerm(search); staff.setPage(1); }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -38,45 +58,11 @@ export const Advances = () => {
     repayment_months: '1',
   });
 
-  const fetchAdvances = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/advances/');
-      const data = res.data?.data || res.data?.results || res.data || [];
-      setAdvances(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error('Failed to load advances', err);
-      setAdvances([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchEmployees = async () => {
-    if (isEmployee) return;
-    try {
-      const res = await api.get('/employees/');
-      const data = res.data?.data || res.data?.results || res.data || [];
-      const list = Array.isArray(data) ? data : [];
-      setEmployeesList(list);
-      if (list.length > 0 && !formData.employee) {
-        setFormData((prev) => ({ ...prev, employee: list[0].id }));
-      }
-    } catch (err) {
-      console.error('Failed to load employees for advance dispatch', err);
-    }
-  };
-
-  useEffect(() => {
-    fetchAdvances();
-    fetchEmployees();
-  }, [isEmployee]);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      if (isEmployee) {
+      if (!grant) {
         // Employee self-request
         await api.post('/advances/request/', {
           amount: formData.amount,
@@ -98,19 +84,21 @@ export const Advances = () => {
           repayment_months: formData.repayment_months,
           status: 'APPROVED',
         });
-        toast.success('Salary advance issued and approved for the selected employee!');
+        toast.success('Advance approved. Mark it disbursed after payment.');
       }
 
       setShowModal(false);
+      records.setPage(1);
+      setSearch('');
       setFormData({
-        employee: employeesList[0]?.id || '',
+        employee: '',
         amount: '',
         reason: '',
         repayment_months: '1',
       });
       fetchAdvances();
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || err.response?.data?.detail || 'Action failed.');
+      toast.error(payrollError(err, 'Action failed.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -120,9 +108,9 @@ export const Advances = () => {
     try {
       await api.post(`/advances/${id}/approve/`);
       fetchAdvances();
-      toast.success('Salary advance approved! It will be scheduled for payroll recovery.');
+      toast.success('Advance approved. Recovery starts after disbursement.');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || err.response?.data?.detail || 'Approval failed');
+      toast.error(payrollError(err, 'Approval failed'));
     }
   };
 
@@ -132,7 +120,7 @@ export const Advances = () => {
       fetchAdvances();
       toast.success('Advance disbursed and funds marked as paid to employee!');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || err.response?.data?.detail || 'Disbursement failed');
+      toast.error(payrollError(err, 'Disbursement failed'));
     }
   };
 
@@ -151,16 +139,9 @@ export const Advances = () => {
       fetchAdvances();
       toast.info('Salary advance request rejected.');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || err.response?.data?.detail || 'Rejection failed');
+      toast.error(payrollError(err, 'Rejection failed'));
     }
   };
-
-  // KPI Metrics
-  const pendingRequests = advances.filter((a) => a.status === 'PENDING');
-  const activeAdvances = advances.filter((a) => a.status === 'APPROVED' || a.status === 'DISBURSED');
-  const totalDisbursedAmount = advances
-    .filter((a) => a.status === 'DISBURSED' || a.status === 'APPROVED')
-    .reduce((acc, a) => acc + (Number(a.amount) || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -185,7 +166,7 @@ export const Advances = () => {
             className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold shadow-xs transition-colors text-white bg-zinc-950 hover:bg-black cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>{isEmployee ? 'Request Advance' : 'Issue Advance to Employee'}</span>
+            <span>{!grant ? 'Request Advance' : 'Issue Advance to Employee'}</span>
           </button>}
 
           <HelpButton
@@ -205,7 +186,7 @@ export const Advances = () => {
               <span className="text-[11px] font-bold uppercase text-zinc-500  tracking-wider">
                 Pending Requests
               </span>
-              <p className="text-2xl font-bold text-zinc-950  mt-1">{pendingRequests.length}</p>
+              <p className="text-2xl font-bold text-zinc-950  mt-1">{records.summary?.pending ?? '...'}</p>
               <p className="text-[11px] text-zinc-400 mt-0.5">Awaiting your approval</p>
             </div>
             <div className="w-10 h-10 rounded-xl bg-zinc-100  flex items-center justify-center text-zinc-900 ">
@@ -218,8 +199,8 @@ export const Advances = () => {
               <span className="text-[11px] font-bold uppercase text-zinc-500  tracking-wider">
                 Active Advances
               </span>
-              <p className="text-2xl font-bold text-zinc-950  mt-1">{activeAdvances.length}</p>
-              <p className="text-[11px] text-zinc-400 mt-0.5">Approved &amp; Disbursed</p>
+              <p className="text-2xl font-bold text-zinc-950  mt-1">{records.summary?.active ?? '...'}</p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">Approved, disbursed or in recovery</p>
             </div>
             <div className="w-10 h-10 rounded-xl bg-zinc-100  flex items-center justify-center text-zinc-900 ">
               <CheckCircle2 className="w-5 h-5" />
@@ -229,9 +210,9 @@ export const Advances = () => {
           <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
             <div>
               <span className="text-[11px] font-bold uppercase text-zinc-500  tracking-wider">
-                Advance Volume
+                Outstanding Balance
               </span>
-              <p className="text-2xl font-bold text-zinc-950  mt-1">{formatINR(totalDisbursedAmount)}</p>
+              <p className="text-2xl font-bold text-zinc-950  mt-1">{records.summary ? formatINR(records.summary.outstanding) : '...'}</p>
               <p className="text-[11px] text-zinc-400 mt-0.5">Under monthly payroll deduction</p>
             </div>
             <div className="w-10 h-10 rounded-xl bg-zinc-100  flex items-center justify-center text-zinc-900 ">
@@ -247,10 +228,10 @@ export const Advances = () => {
           <h3 className="text-xs font-bold text-zinc-950  uppercase tracking-wider">
             {isEmployee ? 'My Advance Records' : 'Staff Salary Advance Requests & Disbursements'}
           </h3>
-          <span className="text-[11px] font-semibold text-zinc-500 ">{advances.length} Records</span>
+          <span className="text-[11px] font-semibold text-zinc-500 ">{records.count ?? '...'} Records</span>
         </div>
 
-        {loading ? (
+        {records.error ? <button className="p-4 underline" onClick={fetchAdvances}>Could not load advances. Retry</button> : loading ? (
           <Loader message="Loading salary advances..." />
         ) : advances.length === 0 ? (
           <div className="p-12 text-center text-zinc-500  text-xs">
@@ -266,7 +247,7 @@ export const Advances = () => {
                   <th className="py-3 px-4">Request Date</th>
                   {!isEmployee && <th className="py-3 px-4">Employee</th>}
                   <th className="py-3 px-4">Amount</th>
-                  <th className="py-3 px-4">Repayment (EMIs)</th>
+                  <th className="py-3 px-4">Remaining balance</th>
                   <th className="py-3 px-4">Reason / Notes</th>
                   <th className="py-3 px-4">Status</th>
                   {canApproveAdvances && <th className="py-3 px-4 text-right">Owner / Admin Actions</th>}
@@ -296,7 +277,7 @@ export const Advances = () => {
                     </td>
 
                     <td className="py-3.5 px-4 text-zinc-600 ">
-                      {adv.repayment_months || 1} month(s)
+                      {['DISBURSED', 'DEDUCTING', 'COMPLETED'].includes(adv.status) ? formatINR(adv.remaining_balance) : 'Not paid'}
                     </td>
 
                     <td className="py-3.5 px-4 text-zinc-600  max-w-xs truncate">
@@ -359,21 +340,55 @@ export const Advances = () => {
         )}
       </div>
 
+      {records.pagination && <Pagination {...records.pagination} />}
+      {hasPermission('advance.view') && (
+        <section className="rounded-xl border border-zinc-200 bg-white p-4">
+          <button type="button" aria-expanded={showLoans} onClick={() => setShowLoans(open => !open)}
+            className="flex w-full justify-between text-sm font-bold">
+            <span>Employee loans{loans.count != null ? ' (' + loans.count + ')' : ''}</span>
+            <span>{showLoans ? 'Hide' : 'View loans'}</span>
+          </button>
+          {showLoans && (loans.error ? <button className="mt-3 underline" onClick={loans.refresh}>Could not load loans. Retry</button>
+            : loans.loading ? <Loader message="Loading loans..." />
+            : !loans.rows.length ? <p className="mt-3 text-sm text-zinc-500">No loans recorded.</p>
+            : <>{loans.rows.map(loan => <div key={loan.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-sm">
+                <div><strong>{loan.employee_name}</strong><p>{formatINR(loan.amount)} over {loan.tenure_months} months</p></div>
+                <div>{formatINR(loan.emi_amount)} per month
+                  <p className="text-xs text-zinc-500">{loan.repayments.length} repayments recorded</p>
+                </div>
+                <Badge>{loan.status}</Badge>
+                {canApproveAdvances && loan.status === 'PENDING' && <button type="button" className="rounded-lg bg-zinc-950 px-3 py-2 text-xs text-white"
+                  onClick={async () => {
+                    if (!await confirm({ title: 'Activate loan', message: 'Confirm that ' + formatINR(loan.amount) + ' has been paid to ' + loan.employee_name + '.', confirmText: 'Confirm payment' })) return;
+                    try {
+                      await api.post('/advances/loans/' + loan.id + '/approve/');
+                      loans.refresh();
+                    } catch (err) { toast.error(payrollError(err, 'Loan approval failed')); }
+                  }}>Approve and mark paid</button>}
+              </div>)}
+              {loans.pagination && <Pagination {...loans.pagination} />}</>)}
+        </section>
+      )}
+
       {/* Role-Specific Advance Modal */}
       <Modal
         isOpen={showModal}
         onClose={() => setShowModal(false)}
-        title={isEmployee ? 'Request Salary Advance' : 'Issue Salary Advance to Employee'}
+        title={!grant ? 'Request Salary Advance' : 'Issue Salary Advance to Employee'}
       >
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           {/* If Owner / Admin: Select Employee */}
-          {!isEmployee && (
+          {grant && (
             <div>
               <label className="block text-[11px] font-semibold text-zinc-700  mb-1">
                 Select Recipient Employee *
               </label>
+              <input type="search" aria-label="Search employees" value={search} placeholder="Search by name or code"
+                className="mb-2 w-full rounded-lg border px-3 py-2"
+                onChange={e => { setSearch(e.target.value); setFormData({ ...formData, employee: '' }); }} />
+              {staff.error && <button type="button" onClick={staff.refresh}>Could not load employees. Retry</button>}
               <select
-                required
+                required disabled={staff.loading || search !== term}
                 value={formData.employee}
                 onChange={(e) => setFormData({ ...formData, employee: e.target.value })}
                 className="w-full px-3 py-2 border border-zinc-300  rounded-lg bg-white  text-zinc-900  outline-none focus:ring-1 focus:ring-zinc-950 font-medium"
@@ -387,6 +402,7 @@ export const Advances = () => {
                   </option>
                 ))}
               </select>
+              {staff.pagination && <Pagination {...staff.pagination} />}
             </div>
           )}
 
@@ -406,7 +422,7 @@ export const Advances = () => {
               className="w-full px-3 py-2 border border-zinc-300  rounded-lg bg-white  text-zinc-900  outline-none focus:ring-1 focus:ring-zinc-950"
             />
             {isEmployee && (
-              <p className="text-[10px] text-zinc-400 mt-1">Maximum eligible: 50% of monthly gross salary</p>
+              <p className="text-[10px] text-zinc-400 mt-1">Recovery starts after payment.</p>
             )}
           </div>
 
@@ -450,10 +466,10 @@ export const Advances = () => {
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (grant && (staff.loading || term !== search || !employeesList.some(emp => emp.id === formData.employee)))}
               className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 hover:bg-black    rounded-lg shadow-xs transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
-              <span>{isEmployee ? 'Submit Advance Request' : 'Issue Advance to Employee'}</span>
+              <span>{!grant ? 'Submit Advance Request' : 'Issue Advance to Employee'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

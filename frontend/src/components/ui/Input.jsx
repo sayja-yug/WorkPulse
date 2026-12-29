@@ -1,6 +1,11 @@
 import React, { forwardRef } from 'react';
 
-export const Input = forwardRef(({
+export const Input = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'input'> & {label?: string, error?: string, helperText?: React.ReactNode, containerClassName?: string, leftIcon?: React.ElementType, rightIcon?: React.ElementType, rightElement?: React.ReactNode}} props
+ * @param {React.ForwardedRef<React.ElementRef<'input'>>} ref
+ */
+({
   label,
   error,
   helperText,

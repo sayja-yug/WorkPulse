@@ -1,8 +1,57 @@
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from rest_framework import serializers
 from .models import Business, BusinessMembership
 
 
-class BusinessSerializer(serializers.ModelSerializer):
+def employee_prefix(value):
+    if not isinstance(value, str) or not (value.isascii() and value.isalnum() and len(value) <= 12):
+        raise serializers.ValidationError('Use 1-12 letters or digits.')
+    return value.upper()
+
+
+def merge_settings(current, patch):
+    if not isinstance(patch, dict):
+        raise serializers.ValidationError('Provide a settings object.')
+    result = current.copy() if isinstance(current, dict) else {}
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            value = merge_settings(result[key], value)
+        result[key] = value
+    return result
+
+
+class CompanyFields(serializers.ModelSerializer):
+    def validate_timezone(self, value):
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise serializers.ValidationError('Choose a valid time zone such as Asia/Kolkata.')
+        return value
+
+    def validate_working_days(self, value):
+        days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+        valid = days + [day[:3] for day in days]
+        if not isinstance(value, list) or not value or any(day not in valid for day in value):
+            raise serializers.ValidationError('Select one or more weekdays.')
+        codes = [day[:3] for day in value]
+        if len(codes) != len(set(codes)):
+            raise serializers.ValidationError('Select each weekday once.')
+        return codes
+
+
+class BusinessSerializer(CompanyFields):
+    def validate_settings(self, value):
+        current = self.instance.settings if self.instance and isinstance(self.instance.settings, dict) else {}
+        if isinstance(value, dict) and 'payroll_policy' in value and (
+            'payroll_policy' not in current or value['payroll_policy'] != current['payroll_policy']
+        ):
+            raise serializers.ValidationError('Use the payroll policy endpoint to change payroll rules.')
+        merged = merge_settings(current, value)
+        if 'employee_code_prefix' in value:
+            merged['employee_code_prefix'] = employee_prefix(value['employee_code_prefix'])
+        return merged
+
     subscription = serializers.SerializerMethodField()
     total_employees = serializers.SerializerMethodField()
     active_employees = serializers.SerializerMethodField()
@@ -24,14 +73,7 @@ class BusinessSerializer(serializers.ModelSerializer):
     def get_subscription(self, obj):
         sub = getattr(obj, 'subscription', None)
         if not sub or not sub.plan:
-            return {
-                'plan_name': 'Starter Free',
-                'plan_code': 'FREE',
-                'status': 'ACTIVE',
-                'billing_cycle': 'MONTHLY',
-                'current_period_end': None,
-                'monthly_price': 0.0,
-            }
+            return None
         return {
             'plan_name': sub.plan.name,
             'plan_code': sub.plan.code,
@@ -81,7 +123,7 @@ class BusinessListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Business
         fields = [
-            'id', 'name', 'slug', 'logo', 'city', 'state', 'country', 'currency',
+            'id', 'name', 'slug', 'logo', 'city', 'state', 'country', 'currency', 'timezone',
             'is_active', 'created_at', 'plan_name', 'plan_code', 'plan_price',
             'subscription_status', 'billing_cycle', 'current_period_end',
             'total_employees', 'active_employees', 'owner_name', 'owner_email'
@@ -89,23 +131,27 @@ class BusinessListSerializer(serializers.ModelSerializer):
 
     def get_plan_name(self, obj):
         sub = getattr(obj, 'subscription', None)
-        return sub.plan.name if sub and sub.plan else 'Starter Free'
+        return sub.plan.name if sub and sub.plan else None
 
     def get_plan_code(self, obj):
         sub = getattr(obj, 'subscription', None)
-        return sub.plan.code if sub and sub.plan else 'FREE'
+        return sub.plan.code if sub and sub.plan else None
 
     def get_plan_price(self, obj):
         sub = getattr(obj, 'subscription', None)
-        return float(sub.plan.monthly_price) if sub and sub.plan else 0.0
+        if not sub:
+            return None
+        if sub.billing_cycle == 'ANNUAL':
+            return float(sub.plan.annual_price or sub.plan.monthly_price * 12)
+        return float(sub.plan.monthly_price)
 
     def get_subscription_status(self, obj):
         sub = getattr(obj, 'subscription', None)
-        return sub.status if sub else 'ACTIVE'
+        return sub.status if sub else None
 
     def get_billing_cycle(self, obj):
         sub = getattr(obj, 'subscription', None)
-        return sub.billing_cycle if sub else 'MONTHLY'
+        return sub.billing_cycle if sub else None
 
     def get_current_period_end(self, obj):
         sub = getattr(obj, 'subscription', None)
@@ -136,7 +182,7 @@ class BusinessListSerializer(serializers.ModelSerializer):
         return owner_membership.user.email if owner_membership and owner_membership.user else ''
 
 
-class BusinessCreateSerializer(serializers.ModelSerializer):
+class BusinessCreateSerializer(CompanyFields):
     class Meta:
         model = Business
         fields = [

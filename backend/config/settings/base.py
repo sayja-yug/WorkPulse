@@ -238,6 +238,8 @@ CORS_ALLOW_CREDENTIALS = True
 from corsheaders.defaults import default_headers  # noqa: E402
 CORS_ALLOW_HEADERS = list(default_headers) + [
     'x-business-id',
+    'x-attendance-version',
+    'x-attendance-day',
 ]
 
 # CSRF

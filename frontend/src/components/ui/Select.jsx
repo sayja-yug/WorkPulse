@@ -1,7 +1,12 @@
 import React, { forwardRef } from 'react';
 import { ChevronDown } from 'lucide-react';
 
-export const Select = forwardRef(({
+export const Select = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'select'> & {label?: string, error?: string, helperText?: React.ReactNode, containerClassName?: string, options?: Array<string | number | {value: string | number, label: string}>}} props
+ * @param {React.ForwardedRef<React.ElementRef<'select'>>} ref
+ */
+({
   label,
   error,
   helperText,

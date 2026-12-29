@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { payrollDate, payrollError } from '../api/payroll';
+import { Pagination } from '../components/ui/Pagination';
+import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotification } from '../context/NotificationContext';
 import {
@@ -18,52 +22,71 @@ import { formatDate } from '../utils/formatters';
 import { HelpButton } from '../components/ui/HelpButton';
 
 export const Leaves = () => {
+  const { business, user } = useAuth();
+  return <LeaveWorkspace key={business?.id + ':' + user?.id} business={business} />;
+};
+
+const LeaveWorkspace = ({ business }) => {
   const { isEmployee, canApproveLeaves, hasPermission } = usePermissions();
   const { toast, prompt } = useNotification();
 
-  const [leaves, setLeaves] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const records = useRecordPage('/leaves/', hasPermission('leave.view'));
+  const { rows: leaves, loading, refresh: fetchLeaves, summary, balances = [] } = records;
+  const [types, setTypes] = useState(null);
+  const [sending, setSending] = useState(false);
   const [showApplyModal, setShowApplyModal] = useState(false);
   const [formData, setFormData] = useState({
-    leave_type: 'CASUAL',
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: new Date().toISOString().split('T')[0],
+    leave_type: '',
+    is_half_day: false,
+    start_date: payrollDate(business?.timezone),
+    end_date: payrollDate(business?.timezone),
     reason: '',
   });
 
-  const fetchLeaves = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/leaves/');
-      const data = res.data?.data || res.data?.results || res.data || [];
-      setLeaves(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error('Failed to load leaves', err);
-      setLeaves([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchLeaves();
-  }, []);
+    if (!showApplyModal) return;
+    const controller = new AbortController();
+    setTypes(null);
+    const load = async () => {
+      const list = [];
+      for (let page = 1; ; page++) {
+        const { data } = await api.get('/leaves/types/', {
+          businessId: business?.id, params: { page, page_size: 100, is_active: true }, signal: controller.signal,
+        });
+        list.push(...data.results);
+        if (!data.next) break;
+      }
+      if (!controller.signal.aborted) setTypes(list);
+    };
+    load().catch(() => {
+      if (!controller.signal.aborted) {
+        setShowApplyModal(false);
+        toast.error('Unable to load leave types. Please retry.');
+      }
+    });
+    return () => controller.abort();
+  }, [showApplyModal, business?.id]);
 
   const handleApply = async (e) => {
     e.preventDefault();
+    setSending(true);
     try {
       await api.post('/leaves/apply/', formData);
       setShowApplyModal(false);
       setFormData({
-        leave_type: 'CASUAL',
-        start_date: new Date().toISOString().split('T')[0],
-        end_date: new Date().toISOString().split('T')[0],
+        leave_type: '',
+        is_half_day: false,
+        start_date: payrollDate(business?.timezone),
+        end_date: payrollDate(business?.timezone),
         reason: '',
       });
+      records.setPage(1);
       fetchLeaves();
       toast.success('Leave application submitted successfully!');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Failed to submit leave application');
+      toast.error(payrollError(err, 'Failed to submit leave application'));
+    } finally {
+      setSending(false);
     }
   };
 
@@ -73,7 +96,7 @@ export const Leaves = () => {
       fetchLeaves();
       toast.success('Leave approved successfully!');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Approval failed');
+      toast.error(payrollError(err, 'Approval failed'));
     }
   };
 
@@ -91,7 +114,7 @@ export const Leaves = () => {
       fetchLeaves();
       toast.info('Leave request has been rejected.');
     } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Rejection failed');
+      toast.error(payrollError(err, 'Rejection failed'));
     }
   };
 
@@ -127,7 +150,7 @@ export const Leaves = () => {
             title="Leave Guide"
             whereAmI="Your leave requests and annual time-off balances."
             whatCanIDo="Apply for paid or casual leave, review pending applications, and track manager approval status."
-            whatHappensNext="Approved leave excuses your absence on attendance records without cutting your salary."
+            whatHappensNext="Your company leave type and payroll rules determine how approved time off affects pay."
           />
         </div>
       </div>
@@ -136,33 +159,21 @@ export const Leaves = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {isEmployee ? (
           <>
-            <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-zinc-500 uppercase">Paid Leave (PL)</p>
-                <p className="text-2xl font-bold text-zinc-900  mt-1">12 Days</p>
-                <p className="text-[11px] text-zinc-500 mt-0.5">Accrued monthly</p>
+            {balances.map(balance => (
+              <div key={balance.id} className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-semibold uppercase text-zinc-500">{balance.leave_type_name}</p>
+                <p className="mt-1 text-2xl font-bold text-zinc-900">{Number(balance.available)} days</p>
+                <p className="text-xs text-zinc-500">{Number(balance.used)} used in {balance.year}</p>
               </div>
-              <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl">
-                <Calendar className="w-6 h-6" />
-              </div>
-            </div>
-
-            <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-zinc-500 uppercase">Casual / Sick Leave</p>
-                <p className="text-2xl font-bold text-zinc-900  mt-1">6 Days</p>
-                <p className="text-[11px] text-zinc-500 mt-0.5">Available for emergencies</p>
-              </div>
-              <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl">
-                <Clock className="w-6 h-6" />
-              </div>
-            </div>
-
+            ))}
+            {!balances.length && !loading && !records.error && (
+              <p className="rounded-xl border border-zinc-200 bg-white p-4 text-sm">No leave balances recorded for this year.</p>
+            )}
             <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
               <div>
                 <p className="text-xs font-semibold text-zinc-500 uppercase">Pending Requests</p>
                 <p className="text-2xl font-bold text-zinc-900  mt-1">
-                  {leaves.filter((l) => l.status === 'PENDING').length}
+                  {summary?.pending ?? '...'}
                 </p>
                 <p className="text-[11px] text-zinc-500 mt-0.5">Awaiting manager review</p>
               </div>
@@ -176,7 +187,7 @@ export const Leaves = () => {
             <div className="bg-white  p-4 rounded-xl border border-zinc-200  shadow-xs flex items-center justify-between">
               <div>
                 <p className="text-xs font-semibold text-zinc-500 uppercase">Total Applications</p>
-                <p className="text-2xl font-bold text-zinc-900  mt-1">{leaves.length}</p>
+                <p className="text-2xl font-bold text-zinc-900  mt-1">{records.count ?? '...'}</p>
                 <p className="text-[11px] text-zinc-500 mt-0.5">Workforce time-off records</p>
               </div>
               <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl">
@@ -188,9 +199,9 @@ export const Leaves = () => {
               <div>
                 <p className="text-xs font-semibold text-zinc-500 uppercase">Approved Leaves</p>
                 <p className="text-2xl font-bold text-zinc-900  mt-1">
-                  {leaves.filter((l) => l.status === 'APPROVED').length}
+                  {summary?.approved ?? '...'}
                 </p>
-                <p className="text-[11px] text-zinc-500 mt-0.5">Active approved leaves</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5">Approved applications</p>
               </div>
               <div className="p-3 bg-zinc-100  text-zinc-900  rounded-xl">
                 <CheckCircle2 className="w-6 h-6" />
@@ -201,7 +212,7 @@ export const Leaves = () => {
               <div>
                 <p className="text-xs font-semibold text-zinc-500 uppercase">Pending Review</p>
                 <p className="text-2xl font-bold text-zinc-900  mt-1">
-                  {leaves.filter((l) => l.status === 'PENDING').length}
+                  {summary?.pending ?? '...'}
                 </p>
                 <p className="text-[11px] text-zinc-500 mt-0.5">Requires approval action</p>
               </div>
@@ -219,10 +230,10 @@ export const Leaves = () => {
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
             {isEmployee ? 'My Leave Applications' : 'All Staff Leave Applications'}
           </h3>
-          <span className="text-[11px] text-slate-500">{leaves.length} Applications</span>
+          <span className="text-[11px] text-slate-500">{records.count ?? '...'} Applications</span>
         </div>
 
-        {loading ? (
+        {records.error ? <button className="p-4 underline" onClick={fetchLeaves}>Could not load leave. Retry</button> : loading ? (
           <Loader message="Loading leave applications..." />
         ) : leaves.length === 0 ? (
           <div className="p-12 text-center text-zinc-500 text-xs space-y-2">
@@ -262,7 +273,7 @@ export const Leaves = () => {
                 {leaves.map((l) => (
                   <tr key={l.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3.5 px-4 font-semibold text-slate-900">
-                      {l.leave_type_name || l.leave_type || 'Casual Leave'}
+                      {l.leave_type_name || l.leave_type || 'Leave'}
                     </td>
                     {!isEmployee && (
                       <td className="py-3.5 px-4 text-slate-700 font-medium">
@@ -318,23 +329,29 @@ export const Leaves = () => {
         )}
       </div>
 
+      {records.pagination && <Pagination {...records.pagination} />}
+
       {/* Apply Leave Modal */}
       <Modal isOpen={showApplyModal} onClose={() => setShowApplyModal(false)} title="Apply for Time Off">
         <form onSubmit={handleApply} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-zinc-700  mb-1">Leave Type</label>
             <select
+              required disabled={!types?.length}
               value={formData.leave_type}
               onChange={(e) => setFormData({ ...formData, leave_type: e.target.value })}
               className="w-full px-3 py-1.5 text-xs border border-zinc-200  rounded-lg outline-none bg-white  text-zinc-900 "
             >
-              <option value="PAID">Paid Annual Leave (PL)</option>
-              <option value="CASUAL">Casual Leave (CL)</option>
-              <option value="SICK">Medical / Sick Leave (SL)</option>
-              <option value="UNPAID">Unpaid Leave</option>
+              <option value="">{types === null ? 'Loading...' : types.length ? 'Choose leave type' : 'No active leave types configured'}</option>
+              {types?.map(kind => <option key={kind.id} value={kind.id}>{kind.name} ({kind.is_paid ? 'Paid' : 'Unpaid'})</option>)}
             </select>
           </div>
 
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={formData.is_half_day}
+              onChange={e => setFormData({ ...formData, is_half_day: e.target.checked, end_date: formData.start_date })} />
+            Half day
+          </label>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-zinc-700  mb-1">Start Date</label>
@@ -342,7 +359,8 @@ export const Leaves = () => {
                 type="date"
                 required
                 value={formData.start_date}
-                onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
+                onChange={e => setFormData({ ...formData, start_date: e.target.value,
+                  end_date: formData.is_half_day || formData.end_date < e.target.value ? e.target.value : formData.end_date })}
                 className="w-full px-3 py-1.5 text-xs border border-zinc-200  rounded-lg outline-none bg-white  text-zinc-900 "
               />
             </div>
@@ -351,6 +369,8 @@ export const Leaves = () => {
               <input
                 type="date"
                 required
+                disabled={formData.is_half_day}
+                min={formData.start_date}
                 value={formData.end_date}
                 onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
                 className="w-full px-3 py-1.5 text-xs border border-zinc-200  rounded-lg outline-none bg-white  text-zinc-900 "
@@ -379,7 +399,7 @@ export const Leaves = () => {
               Cancel
             </button>
             <button
-              type="submit"
+              type="submit" disabled={sending || !types?.length}
               className="px-4 py-1.5 text-xs font-bold bg-zinc-950 hover:bg-black text-white    rounded-lg shadow-xs transition-colors"
             >
               Submit Application

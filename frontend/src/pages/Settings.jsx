@@ -1,30 +1,29 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { Pagination } from '../components/ui/Pagination';
 import { useAuth } from '../context/AuthContext';
 import { Building2, MapPin, Shield, CheckCircle2, Globe } from 'lucide-react';
 import { Loader } from '../components/ui/Loader';
 import { Badge } from '../components/ui/Badge';
 
 export const Settings = () => {
-  const { business } = useAuth();
-  const [branches, setBranches] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { business: selected } = useAuth();
+  const [profile, setProfile] = useState(null);
+  const [error, setError] = useState(false);
+  const business = profile?.id === selected?.id ? profile : selected;
+  const page = useRecordPage('/branches/');
+  const { loading, rows: branches } = page;
 
   useEffect(() => {
-    const fetchBranches = async () => {
-      try {
-        setLoading(true);
-        const res = await api.get('/branches/');
-        const data = res.data.data;
-        setBranches(Array.isArray(data) ? data : data.results || []);
-      } catch (err) {
-        console.error('Failed to load branches', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchBranches();
-  }, [business]);
+    if (!selected?.id) return;
+    const controller = new AbortController();
+    setError(false);
+    api.get(`/businesses/${selected.id}/`, { businessId: selected.id, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setProfile(data.data ?? data); })
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [selected?.id]);
 
   return (
     <div className="space-y-6">
@@ -34,6 +33,7 @@ export const Settings = () => {
         <p className="text-xs text-zinc-500 mt-0.5">Manage multi-site branch geofences, business timezone, and localization</p>
       </div>
 
+      {error && <p role="alert">Company details could not be refreshed.</p>}
       {/* Business Details Card */}
       <div className="bg-white  rounded-xl border border-zinc-200  p-6 shadow-xs space-y-4">
         <div className="flex items-center gap-3">
@@ -66,10 +66,10 @@ export const Settings = () => {
       <div className="bg-white  rounded-xl border border-zinc-200  shadow-xs overflow-hidden">
         <div className="px-6 py-4 border-b border-zinc-200  flex items-center justify-between">
           <h3 className="text-sm font-bold text-zinc-950 ">Worksite Branches &amp; Geofence Radiuses</h3>
-          <span className="text-xs text-zinc-500  font-medium">{branches.length} locations configured</span>
+          <span className="text-xs text-zinc-500  font-medium">{page.count ?? 0} locations configured</span>
         </div>
 
-        {loading ? (
+        {page.error ? <p role="alert">Could not load branches.</p> : loading ? (
           <Loader message="Loading branch settings..." />
         ) : (
           <div className="overflow-x-auto">
@@ -91,11 +91,11 @@ export const Settings = () => {
                     <td className="py-3.5 px-4 font-mono text-zinc-700 ">{b.code}</td>
                     <td className="py-3.5 px-4 text-zinc-600 ">{b.city}</td>
                     <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-500 ">
-                      {b.latitude ? `${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}` : 'Not Set'}
+                      {b.latitude != null && b.longitude != null ? `${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}` : 'Not Set'}
                     </td>
                     <td className="py-3.5 px-4">
                       <span className="font-semibold text-zinc-900  bg-zinc-100  px-2 py-0.5 rounded border border-zinc-300 ">
-                        {b.geofence_radius || 500} meters
+                        {b.geofence_radius ?? 200} meters
                       </span>
                     </td>
                     <td className="py-3.5 px-4">
@@ -111,6 +111,7 @@ export const Settings = () => {
             </table>
           </div>
         )}
+        {page.pagination && <Pagination {...page.pagination} />}
       </div>
     </div>
   );

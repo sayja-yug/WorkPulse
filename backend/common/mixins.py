@@ -2,6 +2,7 @@
 from rest_framework import status
 from rest_framework.response import Response
 
+from common.query import PageQuery, validated_query
 from common.permissions import IsBusinessMember, TenantAccessPermission
 
 
@@ -38,16 +39,23 @@ class SuccessResponseMixin:
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
         if (
-            hasattr(response, 'data')
-            and response.status_code < 400
-            and not isinstance(response.data, dict)
-            or (isinstance(response.data, dict) and 'success' not in response.data)
+            isinstance(response, Response)
+            and status.is_success(response.status_code)
+            and response.status_code not in (204, 205)
+            and not (isinstance(response.data, dict) and ('success' in response.data or 'results' in response.data))
         ):
-            if response.status_code == status.HTTP_204_NO_CONTENT:
-                return response
-            response.data = {
-                'success': True,
-                'data': response.data,
-            }
+            response.data = {'success': True, 'data': response.data}
         return response
 
+
+class PrivateResponseMixin:
+    def finalize_response(self, *args, **kwargs):
+        response = super().finalize_response(*args, **kwargs)
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+
+class PrivateListMixin(PrivateResponseMixin):
+    def list(self, request, *args, **kwargs):
+        validated_query(request, PageQuery)
+        return super().list(request, *args, **kwargs)

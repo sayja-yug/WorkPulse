@@ -11,7 +11,7 @@ import branchArt from '../assets/ash-branch.webp';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
-const initial = { first_name: '', last_name: '', email: '', role_id: '', branch_id: '', password: '', password_confirm: '' };
+const initial = { employee_id: undefined, first_name: '', last_name: '', email: '', role_id: '', branch_id: '', password: '', password_confirm: '' };
 const control = 'min-w-0 min-h-[40px] sm:!text-sm';
 const pair = 'grid min-w-0 gap-4 sm:grid-cols-2';
 
@@ -22,7 +22,7 @@ function SectionTitle({ icon: Icon, children }) {
   </h2>;
 }
 
-function PasswordField({ id, label, value, onChange, mismatch }) {
+function PasswordField({ id, label, value, onChange, mismatch = false }) {
   const [visible, setVisible] = useState(false);
   const Toggle = visible ? EyeOff : Eye;
   return <Input id={id} label={label} type={visible ? 'text' : 'password'}

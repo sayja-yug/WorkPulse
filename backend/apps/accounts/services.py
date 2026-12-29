@@ -7,7 +7,7 @@ from functools import lru_cache
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Q
+from django.db.models import Case, Q, Value, When
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -76,12 +76,14 @@ class PermissionService:
     def get_user_roles(cls, user, business):
         """Get all role codes for a user in a business."""
         from apps.accounts.models import UserRole
-        return list(
-            UserRole.objects.filter(
-                user=user,
-                business=business, role__is_active=True,
-            ).values_list('role__code', flat=True)
-        )
+        priority = ['SUPER_ADMIN', 'BILLING_ADMIN', 'SUPPORT_ADMIN', 'BUSINESS_OWNER',
+                    'HR_MANAGER', 'ACCOUNTANT', 'AUDITOR', 'BRANCH_MANAGER', 'SUPERVISOR']
+        return list(UserRole.objects.filter(
+            user=user, business=business, role__is_active=True,
+        ).order_by(
+            Case(*(When(role__code=code, then=Value(rank)) for rank, code in enumerate(priority)),
+                 default=Value(len(priority))), 'role__code', 'pk',
+        ).values_list('role__code', flat=True))
 
     @staticmethod
     def get_assigned_branch(user, business):
@@ -89,11 +91,14 @@ class PermissionService:
         from apps.employees.models import Employee
 
         assignment = UserRole.objects.filter(
-            user=user, business=business, branch__isnull=False,
-        ).select_related('branch').first()
+            user=user, business=business, role__is_active=True,
+            branch__business=business, branch__is_active=True,
+        ).select_related('branch').order_by(
+            Case(When(role__code='BRANCH_MANAGER', then=Value(0)), default=Value(1)), 'pk'
+        ).first()
         if assignment is None:
             assignment = Employee.objects.filter(
-                user=user, business=business, branch__isnull=False,
+                user=user, business=business, branch__business=business, branch__is_active=True,
             ).select_related('branch').first()
         if assignment is None:
             return None
@@ -221,6 +226,15 @@ class PermissionService:
                         business=business, is_active=True
                     ).values_list('id', flat=True)
                 )
+
+        # A manager's employment branch or an employee role must never extend
+        # their management authority beyond their assigned active locations.
+        managers = [r for r in user_roles if r.role.code == Role.RoleCode.BRANCH_MANAGER]
+        if managers:
+            from apps.branches.models import Branch
+            return list(Branch.objects.filter(
+                business=business, is_active=True, pk__in=[r.branch_id for r in managers if r.branch_id],
+            ).values_list('id', flat=True))
 
         # Branch-scoped roles
         branch_ids = set()

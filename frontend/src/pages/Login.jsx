@@ -64,16 +64,12 @@ export const Login = () => {
       const payload = {
         email: email.trim().toLowerCase(),
         password,
+        business_id: selectedCompanyId,
       };
-
-      if (selectedCompanyId !== 'PLATFORM_ADMIN') {
-        payload.business_id = selectedCompanyId;
-      }
 
       await login(payload);
       navigate('/');
     } catch (err) {
-      console.error('Login Error:', err);
       const serverErr =
         err.response?.data?.error?.message ||
         err.response?.data?.detail ||

@@ -5,7 +5,7 @@ export const Badge = ({
   variant = 'default', // 'default' | 'inverted' | 'outline' | 'neutral' | 'success' | 'warning' | 'danger'
   size = 'sm',        // 'xs' | 'sm' | 'md'
   dot = false,
-  dotColor,
+  dotColor = undefined,
   className = '',
   ...props
 }) => {

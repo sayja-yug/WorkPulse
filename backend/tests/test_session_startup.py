@@ -12,7 +12,7 @@ from apps.businesses.models import Business, BusinessMembership
 @pytest.mark.django_db
 def test_session_selects_only_active_memberships_and_keeps_query_count_fixed(django_assert_max_num_queries):
     first = Business.objects.create(name='First company')
-    second = Business.objects.create(name='Second company')
+    second = Business.objects.create(name='Second company', timezone='America/New_York')
     outsider = Business.objects.create(name='Outside company')
     inactive = Business.objects.create(name='Inactive company', is_active=False)
     user = User.objects.create_user(email='session@example.test', active_business=first)
@@ -37,6 +37,7 @@ def test_session_selects_only_active_memberships_and_keeps_query_count_fixed(dja
     data = response.json()['data']
     assert response.status_code == 200
     assert data['active_business_id'] == str(second.pk)
+    assert data['businesses'][1]['timezone'] == 'America/New_York'
     assert data['roles'] == ['BRANCH_MANAGER']
     assert data['permissions'] == ['attendance.view']
     assert data['assigned_branch']['id'] == str(branch.pk)

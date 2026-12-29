@@ -1,6 +1,11 @@
 import React, { useState, useRef, useEffect, forwardRef } from 'react';
 
-export const Dropdown = forwardRef(({
+export const Dropdown = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'> & {trigger: React.ReactNode, align?: 'left'|'right', menuClassName?: string}} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   trigger,
   children,
   align = 'right', // 'left' | 'right'

@@ -5,7 +5,7 @@ export const Modal = ({
   isOpen,
   onClose,
   title,
-  subtitle,
+  subtitle = undefined,
   children,
   maxWidth = 'max-w-lg',
   className = '',

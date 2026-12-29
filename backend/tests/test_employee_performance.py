@@ -12,6 +12,7 @@ from apps.businesses.models import Business
 from apps.employees.models import Employee
 from apps.employees.serializers import EmployeeListSerializer
 from apps.employees.views import EmployeeViewSet
+from apps.employees.services import business_today
 from apps.payroll.models import EmployeeSalaryStructure
 
 
@@ -21,7 +22,7 @@ def test_employee_list_query_budget():
     view = EmployeeViewSet()
     view.action = 'list'
     view.request = SimpleNamespace(business=business, user=SimpleNamespace(is_superuser=True), query_params={})
-    today = timezone.now().date()
+    today = business_today(business)
     for i in range(20):
         user = User.objects.create(email=f'e{i}@example.com')
         emp = Employee.objects.create(business=business, user=user, employee_code=f'E{i}',

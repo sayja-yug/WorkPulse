@@ -87,7 +87,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
     try {
       const d = new Date(dateString);
       const now = new Date();
-      const diffMs = now - d;
+      const diffMs = now.getTime() - d.getTime();
       const diffMins = Math.floor(diffMs / 60000);
       if (diffMins < 1) return 'Just now';
       if (diffMins < 60) return `${diffMins}m ago`;

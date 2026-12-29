@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc -p jsconfig.json",
     "build": "vite build",
     "preview": "vite preview"
   },

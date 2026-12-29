@@ -2,7 +2,7 @@
 import logging
 import threading
 
-from django.utils import timezone
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +86,15 @@ class AuditMiddleware:
         return response
 
     def _create_audit_log(self, request, response):
-        """Create an audit log entry asynchronously."""
+        """Use the company authorized by the API after authentication."""
         try:
             from apps.audit_logs.models import AuditLog
+            context = getattr(response, 'renderer_context', None) or {}
+            api_request = context.get('request', request)
+            business = getattr(api_request, 'audit_business', getattr(api_request, 'business', None))
             AuditLog.objects.create(
                 user=request.user,
-                business=getattr(request, 'business', None),
+                business=business,
                 action=request.method,
                 resource_type=self._get_resource_type(request.path),
                 resource_id=self._get_resource_id(request.path),
@@ -113,12 +116,11 @@ class AuditMiddleware:
     @staticmethod
     def _get_resource_id(path):
         """Extract resource ID from URL path."""
-        parts = path.strip('/').split('/')
-        if len(parts) >= 4:
-            resource_id = parts[3]
-            # Basic UUID validation
-            if len(resource_id) == 36 and resource_id.count('-') == 4:
-                return resource_id
+        for segment in path.strip('/').split('/')[3:]:
+            try:
+                return UUID(segment)
+            except ValueError:
+                continue
         return None
 
     @staticmethod

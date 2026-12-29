@@ -24,7 +24,7 @@ class AdminTests(SimpleTestCase):
     def test_missing_subscription_does_not_create_one(self, subscriptions):
         view = resolve('/api/v1/subscriptions/current/read-only/').func
         self.assertTrue(view.view_initkwargs['read_only'])
-        subscriptions.filter.return_value.first.return_value = None
+        subscriptions.select_related.return_value.filter.return_value.first.return_value = None
         response = CurrentSubscriptionView(read_only=True).get(Mock())
         self.assertEqual(response.data['data']['status'], 'No subscription')
         subscriptions.create.assert_not_called()
@@ -35,7 +35,8 @@ class AdminTests(SimpleTestCase):
         self.assertTrue(view.initkwargs['read_only'])
         instance = InvoiceViewSet(read_only=True)
         instance.request = Mock()
-        self.assertIs(instance.get_queryset(), invoices.filter.return_value)
+        instance.get_queryset()
+        invoices.filter.assert_called_once_with(business=instance.request.business, subscription__business=instance.request.business)
         invoices.get_or_create.assert_not_called()
 
     @patch('apps.businesses.models.Business.objects')

@@ -22,33 +22,38 @@ export const NotificationMenu = () => {
   const triggerRef = useRef(null);
   const closeRef = useRef(null);
   const panelId = useId();
-  const unreadCount = notifications.filter((item) => !item.is_read).length;
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let controller;
     const load = async () => {
+      if (document.hidden) return;
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
       try {
-        const response = await api.get('/notifications/', { signal: controller.signal });
-        const items = response.data?.data ?? response.data?.results ?? response.data;
-        if (controller.signal.aborted) return;
+        const { data } = await api.get('/notifications/', { signal });
+        if (signal.aborted) return;
+        const items = data.results ?? data.data ?? data;
         if (!Array.isArray(items)) throw new Error('Invalid notification list');
-        setNotifications((previous) => {
-          // A poll that started before a read action can return stale unread flags.
-          const readIds = new Set(previous.filter((item) => item.is_read).map((item) => item.id));
-          return items.map((item) => readIds.has(item.id) ? { ...item, is_read: true } : item);
-        });
+        setNotifications(items);
+        setUnreadCount(data.unread_count ?? items.filter(item => !item.is_read).length);
         setLoadError(false);
       } catch {
-        if (!controller.signal.aborted) setLoadError(true);
+        if (!signal.aborted) setLoadError(true);
       } finally {
-        if (!controller.signal.aborted) setIsLoading(false);
+        if (!signal.aborted) setIsLoading(false);
       }
     };
     load();
     const timer = window.setInterval(load, 30000);
+    window.addEventListener('notifications-changed', load);
+    document.addEventListener('visibilitychange', load);
     return () => {
-      controller.abort();
+      controller?.abort();
       window.clearInterval(timer);
+      window.removeEventListener('notifications-changed', load);
+      document.removeEventListener('visibilitychange', load);
     };
   }, [retry]);
 
@@ -85,6 +90,8 @@ export const NotificationMenu = () => {
       if (document.activeElement === document.body || wrapperRef.current?.contains(document.activeElement)) {
         closeRef.current?.focus();
       }
+      setUnreadCount(count => id ? Math.max(0, count - 1) : 0);
+      window.dispatchEvent(new Event('notifications-changed'));
       setNotifications((items) => items.map((item) => (!id || item.id === id ? { ...item, is_read: true } : item)));
     } catch {
       setSaveError(true);

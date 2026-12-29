@@ -1,7 +1,12 @@
 import React, { forwardRef } from 'react';
 import { Check } from 'lucide-react';
 
-export const Checkbox = forwardRef(({
+export const Checkbox = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'input'> & {label?: string, description?: React.ReactNode}} props
+ * @param {React.ForwardedRef<React.ElementRef<'input'>>} ref
+ */
+({
   label,
   description,
   id,

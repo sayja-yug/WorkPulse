@@ -8,6 +8,7 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { EmployeeOverview } from '../components/dashboard/EmployeeOverview';
 import api from '../api/client';
+import { useWorkday } from '../hooks/useWorkday';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { Button } from '../components/ui/Button';
@@ -19,8 +20,8 @@ const PAGE_SIZE = 8;
 const panel = 'rounded-2xl border border-zinc-200 bg-white shadow-xs';
 const metrics = [
   { key: 'active', label: 'Active employees', detail: 'Current workforce', icon: Users, color: 'bg-[#e3eddf] text-[#355a39]' },
-  { key: 'present', label: 'Present today', detail: 'Includes half days', icon: CalendarCheck2, color: 'bg-[#fbecd6] text-[#946920]' },
-  { key: 'absent', label: 'Absent today', detail: 'Excludes employees on leave', icon: CalendarMinus, color: 'bg-[#eee7f3] text-[#715a85]' },
+  { key: 'present', label: 'Present today', detail: 'Includes half days and on-duty staff', icon: CalendarCheck2, color: 'bg-[#fbecd6] text-[#946920]' },
+  { key: 'absent', label: 'Absent today', detail: 'Excludes leave and recorded days off', icon: CalendarMinus, color: 'bg-[#eee7f3] text-[#715a85]' },
   { key: 'on_leave', label: 'On leave today', detail: 'Paid and unpaid leave', icon: Leaf, color: 'bg-[#e0eee7] text-[#387660]' },
 ];
 const fieldClass = 'rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs font-medium text-zinc-800';
@@ -70,38 +71,12 @@ function EmployeeReport({ group, branch, scopeName, onClose }) {
   </Modal>;
 }
 
-function SelfPunch({ businessId }) {
-  const { user } = useAuth();
-  const { toast } = useNotification();
-  const [working, setWorking] = useState(false);
-  const [pending, setPending] = useState(true);
-  const [available, setAvailable] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    api.get('/attendance/', { params: { own: 'true', page_size: 1 }, signal: controller.signal })
-      .then(res => {
-        const record = res.data.results?.[0];
-        setWorking(Boolean(record?.check_in && !record.check_out));
-        setAvailable(true);
-      })
-      .catch(() => {})
-      .finally(() => { if (!controller.signal.aborted) setPending(false); });
-    return () => controller.abort();
-  }, [businessId, user.id]);
-  const punch = async () => {
-    setPending(true);
-    try {
-      await api.post(working ? '/attendance/check-out/' : '/attendance/check-in/', {});
-      setWorking(!working);
-      toast.success(working ? 'Punched out.' : 'Punched in.');
-    } catch (err) {
-      toast.error(err.response?.data?.error?.message || 'Could not record your punch.');
-    } finally {
-      setPending(false);
-    }
-  };
-  if (!available) return null;
-  return <Button onClick={punch} disabled={pending} leftIcon={working ? LogOut : LogIn}>{working ? 'End Work' : 'Start Work'}</Button>;
+function SelfPunch() {
+  const { data, error, refresh, busy, punch, canPunch } = useWorkday(true);
+  if (error) return <Button onClick={refresh} variant="outline">Retry work status</Button>;
+  if (!canPunch) return null;
+  const working = Boolean(data.attendance.current?.in);
+  return <Button onClick={punch} disabled={busy} leftIcon={working ? LogOut : LogIn}>{working ? 'End Work' : 'Start Work'}</Button>;
 }
 
 function DashboardContent() {
@@ -189,7 +164,7 @@ function DashboardContent() {
         <h1 className="text-3xl sm:text-[2.5rem] text-zinc-950 leading-tight">{greeting}, {user?.first_name || user?.full_name || 'there'}!</h1>
         <p className="mt-2 text-sm text-zinc-600">{personal ? business?.name : `Here’s your overview for ${business?.name || 'your company'}.`}</p>
       </div>
-      {!personal && hasPermission('attendance.mark_own') && !canReport && <SelfPunch businessId={business?.id} />}
+      {!personal && hasPermission('attendance.mark_own') && !canReport && <SelfPunch />}
       {(canReport || canBank) && <label className="relative z-[1] inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-zinc-700 shadow-xs">
         <Building2 size={15} /><select aria-label="Dashboard branch" value={branch}
           onChange={e => { setBranch(e.target.value); setPage(1); setGroup(''); }}

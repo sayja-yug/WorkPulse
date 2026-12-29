@@ -3,12 +3,12 @@ import { Breadcrumb } from '../ui/Breadcrumb';
 
 export const PageHeader = ({
   title,
-  subtitle,
-  description,
+  subtitle = undefined,
+  description = undefined,
   breadcrumbs = [],
-  badge,
-  actions,
-  children,
+  badge = undefined,
+  actions = undefined,
+  children = undefined,
   className = '',
 }) => {
   return (

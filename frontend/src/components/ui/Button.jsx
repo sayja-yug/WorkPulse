@@ -1,7 +1,12 @@
 import React, { forwardRef } from 'react';
 import { Loader2 } from 'lucide-react';
 
-export const Button = forwardRef(({
+export const Button = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'button'> & {variant?: 'primary'|'secondary'|'outline'|'ghost'|'danger'|'icon', size?: 'xs'|'sm'|'md'|'lg'|'icon', isLoading?: boolean, leftIcon?: React.ElementType, rightIcon?: React.ElementType}} props
+ * @param {React.ForwardedRef<React.ElementRef<'button'>>} ref
+ */
+({
   children,
   type = 'button',
   variant = 'primary', // 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'icon'

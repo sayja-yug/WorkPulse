@@ -139,7 +139,7 @@ export const calculateWorkHoursSummary = (records = [], todayRecord = null, live
         const inD = parseCheckInDate(rec.check_in, rec.date);
         const outD = parseCheckInDate(rec.check_out, rec.date);
         if (inD && outD && outD > inD) {
-          h = (outD - inD) / 3600000;
+          h = (outD.getTime() - inD.getTime()) / 3600000;
         }
       }
       todayHours = h;
@@ -150,7 +150,7 @@ export const calculateWorkHoursSummary = (records = [], todayRecord = null, live
         const inD = parseCheckInDate(rec.check_in, rec.date);
         const outD = parseCheckInDate(rec.check_out, rec.date);
         if (inD && outD && outD > inD) {
-          h = (outD - inD) / 3600000;
+          h = (outD.getTime() - inD.getTime()) / 3600000;
         }
       }
     }
@@ -183,7 +183,7 @@ export const calculateWorkHoursSummary = (records = [], todayRecord = null, live
       const inD = parseCheckInDate(todayRecord.check_in, todayRecord.date || localToday);
       const outD = parseCheckInDate(todayRecord.check_out, todayRecord.date || localToday);
       if (inD && outD && outD > inD) {
-        h = (outD - inD) / 3600000;
+        h = (outD.getTime() - inD.getTime()) / 3600000;
       }
     }
 

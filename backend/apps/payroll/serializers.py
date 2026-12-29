@@ -1,4 +1,8 @@
+from math import isfinite
+
 from rest_framework import serializers
+
+from common.query import MonthQuery, PageQuery
 from .models import (
     SalaryComponent,
     SalaryTemplate,
@@ -9,6 +13,44 @@ from .models import (
     Payslip,
     SalaryPayment
 )
+
+
+class RunQuery(MonthQuery, PageQuery):
+    pass
+
+
+class PayslipQuery(RunQuery):
+    employee = serializers.UUIDField(required=False)
+    branch = serializers.UUIDField(required=False)
+    own = serializers.BooleanField(required=False)
+
+
+class EarningsQuery(MonthQuery):
+    employee = serializers.UUIDField()
+    branch = serializers.UUIDField(required=False)
+    own = serializers.BooleanField(required=False)
+
+
+class DisbursementSerializer(serializers.Serializer):
+    payment_mode = serializers.ChoiceField(choices=SalaryPayment.Mode.choices, default=SalaryPayment.Mode.BANK_TRANSFER)
+    payment_date = serializers.DateField(required=False)
+    reference_number = serializers.CharField(max_length=100, allow_blank=True, default='')
+
+
+class PayrollPolicySerializer(serializers.Serializer):
+    standard_daily_hours = serializers.FloatField(required=False, max_value=24)
+    standard_weekly_hours = serializers.FloatField(required=False, max_value=168)
+    overtime_multiplier = serializers.FloatField(required=False)
+    enable_overtime = serializers.BooleanField(required=False)
+    enable_shortfall_deduction = serializers.BooleanField(required=False)
+    enable_unpaid_leave_deduction = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        errors = {key: ['Enter a positive, finite number.'] for key, value in attrs.items()
+                  if isinstance(value, float) and (not isfinite(value) or value <= 0)}
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
 
 class SalaryComponentSerializer(serializers.ModelSerializer):
@@ -28,10 +70,17 @@ class SalaryTemplateSerializer(serializers.ModelSerializer):
 class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
 
+    def get_fields(self):
+        fields = super().get_fields()
+        business = getattr(self.context.get('request'), 'business', None)
+        for field in ('employee', 'template'):
+            fields[field].queryset = fields[field].queryset.filter(business=business)
+        return fields
+
     class Meta:
         model = EmployeeSalaryStructure
         fields = '__all__'
-        read_only_fields = ['id', 'created_by', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'business', 'created_by', 'created_at', 'updated_at']
 
 
 class PayrollItemComponentSerializer(serializers.ModelSerializer):
@@ -55,12 +104,27 @@ class PayrollRunSerializer(serializers.ModelSerializer):
     items_count = serializers.SerializerMethodField()
     is_disbursed = serializers.SerializerMethodField()
 
-    def get_items_count(self, obj):
+    def validate(self, attrs):
+        managed = ('total_gross', 'total_net', 'total_deductions', 'processed_by', 'approved_by',
+                   'locked_at', 'pay_date', 'items')
+        errors = {field: ['This field is calculated by payroll.']
+                  for field in managed if field in self.initial_data}
+        if self.initial_data.get('status', 'DRAFT') != 'DRAFT':
+            errors['status'] = ['Use payroll actions to change the status.']
+        first = attrs.get('period_start', getattr(self.instance, 'period_start', None))
+        last = attrs.get('period_end', getattr(self.instance, 'period_end', None))
+        if first and last and first > last:
+            errors['period_end'] = ['The end date must be on or after the start date.']
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
+
+    def get_items_count(self, obj) -> int:
         if hasattr(obj, 'items_total'):
             return obj.items_total
         return len(obj.items.all())
 
-    def get_is_disbursed(self, obj):
+    def get_is_disbursed(self, obj) -> bool:
         return obj.status == PayrollRun.Status.LOCKED and obj.pay_date is not None
 
     class Meta:
@@ -71,7 +135,8 @@ class PayrollRunSerializer(serializers.ModelSerializer):
             'processed_by', 'approved_by', 'locked_at', 'notes',
             'items_count', 'items', 'is_disbursed', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'business', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'business', 'status', 'pay_date', 'total_gross', 'total_deductions',
+                            'total_net', 'processed_by', 'approved_by', 'locked_at', 'created_at', 'updated_at']
 
 
 class PayslipSerializer(serializers.ModelSerializer):
@@ -94,6 +159,21 @@ class PayslipSerializer(serializers.ModelSerializer):
 
 class SalaryPaymentSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        business = getattr(self.context.get('request'), 'business', None)
+        fields['employee'].queryset = fields['employee'].queryset.filter(business=business)
+        fields['payroll_item'].queryset = PayrollItem.objects.filter(
+            payroll_run__business=business, employee__business=business)
+        return fields
+
+    def validate(self, attrs):
+        item = attrs.get('payroll_item', getattr(self.instance, 'payroll_item', None))
+        employee = attrs.get('employee', getattr(self.instance, 'employee', None))
+        if item and employee and item.employee_id != employee.pk:
+            raise serializers.ValidationError({'employee': 'Select the employee on the payroll item.'})
+        return attrs
 
     class Meta:
         model = SalaryPayment

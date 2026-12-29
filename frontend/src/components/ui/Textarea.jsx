@@ -1,6 +1,11 @@
 import React, { forwardRef } from 'react';
 
-export const Textarea = forwardRef(({
+export const Textarea = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'textarea'> & {label?: string, error?: string, helperText?: React.ReactNode, containerClassName?: string}} props
+ * @param {React.ForwardedRef<React.ElementRef<'textarea'>>} ref
+ */
+({
   label,
   error,
   helperText,

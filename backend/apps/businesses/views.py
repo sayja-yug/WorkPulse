@@ -1,15 +1,20 @@
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
-from rest_framework import viewsets, permissions, status
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import viewsets, permissions, serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from common.mixins import PrivateListMixin
+from common.query import PageQuery, validated_query
+from common.schema import responses, success
 from common.permissions import IsSuperAdmin, IsBusinessOwner, IsBusinessMember
 from apps.accounts.services import PermissionService
 from rest_framework.exceptions import PermissionDenied
 from .models import Business, BusinessMembership
 from .serializers import (
     BusinessSerializer,
+    employee_prefix as validate_prefix,
     BusinessListSerializer,
     BusinessCreateSerializer,
     BusinessMembershipSerializer
@@ -17,7 +22,14 @@ from .serializers import (
 from .services import BusinessService
 
 
-class BusinessViewSet(viewsets.ModelViewSet):
+class CompanyQuery(PageQuery):
+    search = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    plan = serializers.CharField(max_length=50, required=False)
+    state = serializers.ChoiceField(choices=['ACTIVE', 'SUSPENDED'], required=False)
+
+
+@extend_schema_view(list=extend_schema(parameters=[CompanyQuery]))
+class BusinessViewSet(PrivateListMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
@@ -41,11 +53,31 @@ class BusinessViewSet(viewsets.ModelViewSet):
             active_emp_count=Count('employees', filter=Q(employees__status='ACTIVE'), distinct=True),
         ).prefetch_related(owner_prefetch).order_by('-created_at', 'pk')
 
-        if user.is_superuser or user.user_roles.filter(role__is_system=True, role__is_active=True,
-            role__code__in=['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN']
-        ).exists():
-            return base_qs
-        return base_qs.filter(memberships__user=user, memberships__is_active=True).distinct()
+        platform = user.is_superuser or user.user_roles.filter(
+            role__is_system=True, role__is_active=True,
+            role__code__in=['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'],
+        ).exists()
+        if not platform:
+            base_qs = base_qs.filter(memberships__user=user, memberships__is_active=True).distinct()
+        if self.action == 'list':
+            query = validated_query(self.request, CompanyQuery)
+            if query.get('state'):
+                base_qs = base_qs.filter(is_active=query['state'] == 'ACTIVE')
+            if query.get('plan'):
+                if not user.is_superuser and not user.user_roles.filter(
+                    role__is_system=True, role__is_active=True, role__code__in=['SUPER_ADMIN', 'BILLING_ADMIN'],
+                ).exists():
+                    raise PermissionDenied('Plan filters require billing access.')
+                base_qs = base_qs.filter(subscription__plan__code__iexact=query['plan'])
+            term = query.get('search')
+            if term:
+                owners = BusinessMembership.objects.filter(
+                    Q(user__first_name__icontains=term) | Q(user__last_name__icontains=term) |
+                    Q(user__email__icontains=term), is_owner=True, is_active=True,
+                ).values('business_id')
+                base_qs = base_qs.filter(Q(name__icontains=term) | Q(slug__icontains=term) |
+                                         Q(city__icontains=term) | Q(pk__in=owners))
+        return base_qs
 
     def get_serializer(self, *args, **kwargs):
         result = super().get_serializer(*args, **kwargs)
@@ -76,6 +108,7 @@ class BusinessViewSet(viewsets.ModelViewSet):
             user=request.user,
             validated_data=serializer.validated_data
         )
+        request.audit_business = business
         cache.delete('wp:public_businesses')
         return Response(
             {'success': True, 'data': BusinessSerializer(business).data},
@@ -84,7 +117,7 @@ class BusinessViewSet(viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
-        return Response({'success': True, 'data': BusinessSerializer(instance).data})
+        return Response({'success': True, 'data': self.get_serializer(instance).data})
 
     @action(detail=True, methods=['patch'], url_path='employee-prefix')
     @transaction.atomic
@@ -92,33 +125,46 @@ class BusinessViewSet(viewsets.ModelViewSet):
         business = self.get_object()
         if not PermissionService.has_permissions(request.user, business, ['business.update']):
             raise PermissionDenied('Company settings require the business update permission.')
-        prefix = request.data.get('prefix')
-        if not isinstance(prefix, str) or not (prefix.isascii() and prefix.isalnum() and len(prefix) <= 12):
-            return Response({'detail': 'Use 1–12 letters or digits.'}, status=400)
+        prefix = validate_prefix(request.data.get('prefix') if isinstance(request.data, dict) else None)
         business = Business.objects.select_for_update().get(pk=business.pk)
-        business.settings = {**(business.settings or {}), 'employee_code_prefix': prefix.upper()}
-        business.save(update_fields=['settings'])
-        return Response({'prefix': prefix.upper()})
+        business.settings = self.get_serializer(business).validate_settings({'employee_code_prefix': prefix})
+        business.save(update_fields=['settings', 'updated_at'])
+        request.audit_business = business
+        return Response({'prefix': prefix})
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
-        partial = kwargs.pop('partial', False)
         instance = self.get_object()
         if not PermissionService.has_permissions(request.user, instance, ['business.update']):
             raise PermissionDenied('Company settings require the business update permission.')
-        serializer = BusinessSerializer(instance, data=request.data, partial=partial)
+        instance = Business.objects.select_for_update().get(pk=instance.pk)
+        serializer = self.get_serializer(instance, data=request.data, partial=kwargs.get('partial', False))
         serializer.is_valid(raise_exception=True)
+        if 'settings' in serializer.validated_data and serializer.validated_data['settings'] != instance.settings:
+            if not IsBusinessOwner().has_permission(request, self) or request.business.pk != instance.pk:
+                raise PermissionDenied('Only the selected company owner can change these settings.')
         serializer.save()
+        request.audit_business = instance
+        transaction.on_commit(lambda: cache.delete('wp:public_businesses'))
         return Response({'success': True, 'data': serializer.data})
 
+    @extend_schema(request={'type': 'object'}, responses=responses(success({'type': 'object'}), not_found=True))
     @action(detail=True, methods=['get', 'patch'], permission_classes=[permissions.IsAuthenticated, IsBusinessOwner], url_path='settings')
+    @transaction.atomic
     def business_settings(self, request, pk=None):
         business = self.get_object()
+        if business.pk != request.business.pk:
+            raise PermissionDenied('Select this company before editing its settings.')
         if not PermissionService.has_permissions(request.user, business, ['business.update']):
             raise PermissionDenied('Company settings require the business update permission.')
         if request.method == 'GET':
             return Response({'success': True, 'data': business.settings})
-        business.settings = request.data
-        business.save(update_fields=['settings'])
+        business = Business.objects.select_for_update().get(pk=business.pk)
+        serializer = self.get_serializer(business, data={'settings': request.data}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        business.settings = serializer.validated_data['settings']
+        business.save(update_fields=['settings', 'updated_at'])
+        request.audit_business = business
         return Response({'success': True, 'data': business.settings})
 
     @action(detail=True, methods=['get'], permission_classes=[permissions.IsAuthenticated, IsBusinessMember])
@@ -154,6 +200,8 @@ class BusinessViewSet(viewsets.ModelViewSet):
             return Response({'error': {'message': 'Tenant status changed. Refresh before continuing.'}}, status=409)
         business.is_active = not business.is_active
         business.save(update_fields=['is_active', 'updated_at'])
+        request.audit_business = business
+        transaction.on_commit(lambda: cache.delete('wp:public_businesses'))
         return Response({'success': True, 'data': BusinessSerializer(business).data})
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.AllowAny], authentication_classes=[], url_path='public-list')

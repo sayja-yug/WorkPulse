@@ -1,5 +1,57 @@
 from rest_framework import serializers
+
+from common.query import PageQuery
+from common.workforce import StaffQuery
+from .corrections import WORK_STATUSES, can_review, request_correction
+from .scope import business_zone
 from .models import AttendanceRecord, AttendancePunch, AttendanceCorrection, Holiday, OvertimeRecord
+
+
+class DailyQuery(serializers.Serializer):
+    date = serializers.DateField(required=False)
+    branch = serializers.UUIDField(required=False)
+    own = serializers.BooleanField(required=False)
+
+
+class AttendanceQuery(PageQuery, DailyQuery):
+    employee = serializers.UUIDField(required=False)
+    is_late = serializers.BooleanField(required=False)
+
+
+class HistoryQuery(PageQuery):
+    branch = serializers.UUIDField(required=False)
+    own = serializers.BooleanField(required=False)
+    employee = serializers.UUIDField(required=False)
+
+    def validate(self, attrs):
+        if attrs.get('own') and attrs.get('employee'):
+            raise serializers.ValidationError({'employee': 'Choose own history or an employee, not both.'})
+        return attrs
+
+
+class RegisterQuery(PageQuery):
+    active = serializers.BooleanField(required=False)
+    branch = serializers.UUIDField(required=False)
+    date = serializers.DateField(required=False)
+    field = serializers.BooleanField(required=False)
+    search = serializers.CharField(required=False, allow_blank=True)
+
+
+class ManualEntrySerializer(serializers.Serializer):
+    employee_id = serializers.UUIDField()
+    date = serializers.DateField(required=False)
+    status = serializers.ChoiceField(choices=AttendanceRecord.Status.choices, default=AttendanceRecord.Status.PRESENT)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class EmployeePunchSerializer(serializers.Serializer):
+    employee_id = serializers.UUIDField()
+    action = serializers.CharField(default='IN')
+
+    def validate_action(self, value):
+        if value.upper() not in ('IN', 'OUT'):
+            raise serializers.ValidationError('Choose IN or OUT.')
+        return value.upper()
 
 
 class AttendancePunchSerializer(serializers.ModelSerializer):
@@ -22,7 +74,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
             'is_early_departure', 'early_departure_minutes', 'notes',
             'source', 'marked_by', 'is_locked', 'punches', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'business', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'business', 'marked_by', 'is_locked', 'created_at', 'updated_at']
 
 
 class CheckInPunchSerializer(serializers.Serializer):
@@ -33,13 +85,48 @@ class CheckInPunchSerializer(serializers.Serializer):
     device_info = serializers.JSONField(required=False, default=dict)
 
 
+class CorrectionQuery(StaffQuery):
+    status = serializers.ChoiceField(choices=AttendanceCorrection.Status.choices, required=False)
+
+
+class CorrectionDecisionSerializer(serializers.Serializer):
+    review_notes = serializers.CharField(required=False, allow_blank=True, max_length=2000, default='')
+
+
 class AttendanceCorrectionSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='attendance.employee.full_name', read_only=True)
+    date = serializers.DateField(source='attendance.date', read_only=True)
+    corrected_status = serializers.ChoiceField(choices=WORK_STATUSES)
+    expected_version = serializers.CharField(write_only=True, required=False, max_length=64)
+    can_review = serializers.SerializerMethodField()
 
     class Meta:
         model = AttendanceCorrection
         fields = '__all__'
-        read_only_fields = ['id', 'requested_by', 'status', 'reviewed_by', 'reviewed_at', 'created_at']
+        read_only_fields = [
+            'id', 'requested_by', 'status', 'reviewed_by', 'reviewed_at', 'review_notes', 'created_at',
+            'updated_at', 'original_status', 'original_check_in', 'original_check_out',
+        ]
+
+    def get_can_review(self, obj) -> bool:
+        return self.context.get('reviewer', False) and can_review(obj, self.context['request'].user)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        business = getattr(self.context.get('request'), 'business', None)
+        if business:
+            for key in ('corrected_check_in', 'corrected_check_out'):
+                fields[key].timezone = business_zone(business)
+        return fields
+
+    def create(self, validated_data):
+        request = self.context['request']
+        return request_correction(request.user, request.business, **validated_data)
+
+
+class CorrectionResultSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    data = AttendanceCorrectionSerializer()
 
 
 class HolidaySerializer(serializers.ModelSerializer):

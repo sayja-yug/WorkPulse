@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
+import { useRecordPage } from '../hooks/usePayrollPage';
+import { Pagination } from '../components/ui/Pagination';
 import { ShieldCheck, Plus, Key } from 'lucide-react';
 import { Loader } from '../components/ui/Loader';
 import { Badge } from '../components/ui/Badge';
@@ -17,6 +19,11 @@ async function listAll(path, businessId) {
 }
 
 export const RolesPermissions = () => {
+  const { business } = useAuth();
+  return <CompanyRoles key={business?.id} />;
+};
+
+const CompanyRoles = () => {
   const { business, hasRole, hasPermission, permissions: ownPermissions } = useAuth();
   const businessId = business?.id;
   const canCreate = !!businessId && hasRole('BUSINESS_OWNER') && hasPermission('role.create');
@@ -26,19 +33,23 @@ export const RolesPermissions = () => {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const canDelegate = !!businessId && hasRole('BUSINESS_OWNER') && hasPermission('role.assign');
-  const [members, setMembers] = useState([]);
+  const grants = useRecordPage('/auth/member-grants/', canDelegate);
+  const members = grants.rows;
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState([]);
   const [notice, setNotice] = useState('');
   useEffect(() => {
-    if (canDelegate) api.get('/auth/member-grants/', { businessId }).then(res => setMembers(res.data.data))
-      .catch(() => setNotice('Unable to load company members.'));
+    setSelectedId('');
+    setDraft([]);
+    setNotice('');
+    setSelected([]);
   }, [canDelegate, businessId]);
   const saveGrants = async () => {
     setSubmitting(true);
     try {
-      const res = await api.patch('/auth/member-grants/', { user_id: selectedId, permissions: draft }, { businessId });
-      setMembers(prev => prev.map(member => member.id === selectedId ? {...member, permissions: res.data.data.permissions} : member));
+      await api.patch('/auth/member-grants/', { user_id: selectedId, permissions: draft }, { businessId });
+      grants.refresh();
+      setSelectedId('');
       setNotice('Permissions saved.');
     } catch { setNotice('Unable to save permissions.'); }
     finally { setSubmitting(false); }
@@ -144,7 +155,13 @@ export const RolesPermissions = () => {
             {members.map(m => <option key={m.id} value={m.id}>{m.name} ({m.email})</option>)}
           </select>
         </label>
-        {selectedId && <><div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        {grants.error && <p role="alert">Unable to load company members.</p>}
+        {grants.pagination && <Pagination {...grants.pagination} onPageChange={page => {
+          setSelectedId('');
+          setNotice('');
+          grants.setPage(page);
+        }} />}
+        {selectedId && members.some(m => m.id === selectedId) && <><div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {ownPermissions.filter(code => !code.startsWith('platform.')).sort().map(code => <label key={code} className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={draft.includes(code)} onChange={e => setDraft(prev => e.target.checked ? [...prev, code] : prev.filter(p => p !== code))}/>
             {permissions.find(p => p.code === code)?.name || code}

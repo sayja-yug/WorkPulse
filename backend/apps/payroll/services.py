@@ -1,16 +1,23 @@
+from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 from django.db import transaction
-from django.db.models import OuterRef, Prefetch, Subquery
+from django.db.models import Exists, OuterRef, Prefetch, Subquery
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+from apps.attendance.scope import business_zone
+from apps.notifications.services import notify_employee
 from apps.employees.models import Employee
-from apps.attendance.models import AttendanceRecord
+from apps.attendance.models import AttendanceCorrection, AttendanceRecord
 from apps.advances.models import Advance
+from apps.leaves.models import LeaveRequest
 from .models import (
     PayrollRun,
     PayrollItem,
     PayrollItemComponent,
     EmployeeSalaryStructure,
     SalaryComponent,
+    SalaryPayment,
     Payslip
 )
 
@@ -32,34 +39,90 @@ class PayrollService:
             policy.update(settings['payroll_policy'])
         return policy
 
+    @classmethod
+    @transaction.atomic
+    def update_policy(cls, business, changes):
+        current = type(business).objects.select_for_update().get(pk=business.pk)
+        policy = {**cls.get_company_policy(current), **changes}
+        current.settings = {**(current.settings or {}), 'payroll_policy': policy}
+        current.save(update_fields=['settings', 'updated_at'])
+        return policy
+
     @staticmethod
-    def hourly_earnings(records, rate, policy):
+    @transaction.atomic
+    def disburse(run, user, payment_mode, payment_date=None, reference_number=''):
+        """Settle the approved run while the calling transaction holds its row lock."""
+        if run.status not in (PayrollRun.Status.APPROVED, PayrollRun.Status.LOCKED) or run.pay_date:
+            raise ValidationError('This payroll is not available for disbursement.')
+        payment_date = payment_date or timezone.localdate(timezone=business_zone(run.business))
+        items = list(run.items.select_related('employee__user', 'employee__business'))
+        if not items:
+            raise ValidationError('There are no salaries to disburse.')
+        if any(item.employee.business_id != run.business_id for item in items):
+            raise ValidationError('An employee does not belong to this business.')
+        if SalaryPayment.objects.filter(payroll_item__payroll_run=run).exists():
+            raise ValidationError('Payments already exist for this payroll. Review them before continuing.')
+
+        SalaryPayment.objects.bulk_create([
+            SalaryPayment(payroll_item=item, employee=item.employee, amount=item.net_salary, payment_mode=payment_mode,
+                          payment_date=payment_date, reference_number=reference_number,
+                          status=SalaryPayment.Status.COMPLETED, paid_by=user)
+            for item in items
+        ], batch_size=200)
+        run.pay_date = payment_date
+        run.status = PayrollRun.Status.LOCKED
+        run.save(update_fields=['pay_date', 'status', 'updated_at'])
+        for item in items:
+            notify_employee(
+                employee=item.employee, title='Salary Disbursed',
+                message=f'Salary for {run.name} (Net: \u20b9{item.net_salary:,.2f}) has been disbursed via {payment_mode}.',
+                notif_type='PAYROLL', data={'payroll_run_id': str(run.id), 'net_salary': str(item.net_salary)},
+            )
+        return len(items)
+
+    @staticmethod
+    def with_half_leave(records, business):
+        return records.annotate(half_leave=Exists(LeaveRequest.objects.filter(
+            business=business, employee_id=OuterRef('employee_id'), start_date=OuterRef('date'),
+            leave_type__business=business, is_half_day=True, status=LeaveRequest.Status.APPROVED,
+        )))
+
+    @staticmethod
+    def standard_hours(policy):
         standard = Decimal(str(policy['standard_daily_hours']))
-        if standard <= 0:
-            standard = Decimal('8')
+        return standard if standard > 0 else Decimal('8')
+
+    @staticmethod
+    def daily_overtime(hours, status, standard, enabled):
+        target = standard / 2 if status == 'HALF_DAY' else standard
+        return max(Decimal('0'), hours - target) if enabled else Decimal('0')
+
+    @classmethod
+    def hourly_earnings(cls, records, rate, policy, half_dates=()):
+        standard = cls.standard_hours(policy)
         regular = overtime = days = Decimal('0')
         assumed = incomplete = 0
         long_days = []
         for rec in records:
             if rec.status not in ('PRESENT', 'HALF_DAY', 'ON_DUTY'):
                 continue
-            fraction = Decimal('0.5') if rec.status == 'HALF_DAY' else Decimal('1')
+            excused = getattr(rec, 'half_leave', False) or (half_dates and rec.date in half_dates)
+            fraction = Decimal('0.5') if rec.status == 'HALF_DAY' or excused else Decimal('1')
             days += fraction
-            target = standard * fraction
             hours = rec.working_hours or Decimal('0')
             if hours <= 0:
                 if rec.check_in and rec.check_out and rec.check_out > rec.check_in:
                     seconds = (rec.check_out - rec.check_in).total_seconds()
                     hours = (Decimal(str(seconds)) / 3600).quantize(Decimal('0.01'))
                 elif rec.source == 'MANUAL' and not rec.check_in and not rec.check_out:
-                    hours = target
+                    hours = standard * fraction
                     assumed += 1
                 else:
                     incomplete += 1
                     continue
             if hours > 24:
                 long_days.append({'date': rec.date, 'hours': hours})
-            extra = max(Decimal('0'), hours - target) if policy['enable_overtime'] else Decimal('0')
+            extra = cls.daily_overtime(hours, rec.status, standard, policy['enable_overtime'])
             regular += hours - extra
             overtime += extra
         basic = (regular * rate).quantize(Decimal('0.01'))
@@ -74,18 +137,32 @@ class PayrollService:
                 (basic * Decimal('0.05')).quantize(Decimal('0.01')))
 
     @staticmethod
-    def advance_deductions(business, employee_ids):
-        totals = {}
-        advances = Advance.objects.filter(
+    def advance_schedule(business, employee_ids, *, lock=False):
+        rows = Advance.objects.filter(
             business=business, employee_id__in=employee_ids, remaining_balance__gt=0,
-            status__in=[Advance.Status.APPROVED, Advance.Status.DISBURSED, Advance.Status.DEDUCTING],
-        )
-        for adv in advances:
-            amount = adv.monthly_deduction or adv.remaining_balance
-            if amount <= 0:
-                amount = adv.remaining_balance
-            totals[adv.employee_id] = totals.get(adv.employee_id, 0) + min(amount, adv.remaining_balance)
-        return totals
+            status__in=[Advance.Status.DISBURSED, Advance.Status.DEDUCTING],
+        ).order_by('employee_id', 'requested_at', 'pk')
+        if lock:
+            rows = rows.select_for_update()
+        schedule = defaultdict(list)
+        zone = business_zone(business)
+        for advance in rows:
+            paid = timezone.localdate(advance.paid_at, zone) if advance.paid_at else date.min
+            start = max(advance.deduction_start_month or date.min, paid)
+            amount = min(advance.monthly_deduction or advance.remaining_balance, advance.remaining_balance)
+            if amount > 0:
+                schedule[advance.employee_id].append((start, amount, advance))
+        return schedule
+
+    @staticmethod
+    def due_installments(entries, end):
+        return sum((amount for start, amount, _ in entries if start <= end), Decimal('0.00'))
+
+    @classmethod
+    def advance_deductions(cls, business, employee_ids, end=None):
+        end = end or timezone.localdate(timezone=business_zone(business))
+        schedule = cls.advance_schedule(business, employee_ids)
+        return {pk: cls.due_installments(entries, end) for pk, entries in schedule.items()}
 
     @classmethod
     def generate_unique_payslip_number(cls, business, payroll_run, employee, index):
@@ -135,7 +212,17 @@ class PayrollService:
         period_days = (payroll_run.period_end - payroll_run.period_start).days + 1
         total_days_in_period = Decimal(str(max(1, period_days)))
 
-        advance_totals = cls.advance_deductions(business, employees.values('pk'))
+        # Half-day approval preserves the attendance row. Read the excused fraction separately.
+        half_days = defaultdict(dict)
+        approved_halves = LeaveRequest.objects.filter(
+            business=business, leave_type__business=business, employee__business=business,
+            status=LeaveRequest.Status.APPROVED, is_half_day=True,
+            start_date__range=(payroll_run.period_start, payroll_run.period_end),
+        ).order_by().values_list('employee_id', 'start_date', 'leave_type__is_paid')
+        for employee_id, day, paid in approved_halves:
+            half_days[employee_id][day] = paid
+
+        advance_totals = cls.advance_deductions(business, employees.values('pk'), payroll_run.period_end)
         current_rate = EmployeeSalaryStructure.objects.filter(
             business=business, employee_id=OuterRef('pk'), is_current=True
         ).values('base_salary')[:1]
@@ -183,6 +270,8 @@ class PayrollService:
                 hourly_rate = (daily_rate / effective_daily_hours).quantize(Decimal('0.01'))
 
             att_records = emp.period_records
+            halves = half_days.get(emp.pk, {})
+            half = Decimal('0.5')
             total_overtime_hours = Decimal('0.00')
             total_shortfall_hours = Decimal('0.00')
             unpaid_leave_days = Decimal('0.00')
@@ -190,15 +279,15 @@ class PayrollService:
             paid_leave_days = Decimal('0.00')
 
             if salary_type == 'HOURLY':
-                wages = cls.hourly_earnings(att_records, hourly_rate, policy)
+                wages = cls.hourly_earnings(att_records, hourly_rate, policy, halves)
                 present_days = wages['days']
                 total_overtime_hours = wages['overtime']
-                paid_leave_days = sum(r.status == 'PAID_LEAVE' for r in att_records)
-                unpaid_leave_days = sum(r.status in ('UNPAID_LEAVE', 'ABSENT') for r in att_records)
+                paid_leave_days = sum(r.status == 'PAID_LEAVE' for r in att_records if r.date not in halves)
+                unpaid_leave_days = sum(r.status in ('UNPAID_LEAVE', 'ABSENT') for r in att_records if r.date not in halves)
             elif att_records:
                 for rec in att_records:
                     if rec.status == AttendanceRecord.Status.PRESENT:
-                        present_days += Decimal('1.0')
+                        present_days += half if rec.date in halves else Decimal('1.0')
                         hrs = Decimal(str(rec.working_hours or 0.0))
                         if hrs == Decimal('0.00') and rec.check_in and rec.check_out:
                             diff = (rec.check_out - rec.check_in).total_seconds() / 3600.0
@@ -207,8 +296,9 @@ class PayrollService:
                         if hrs > Decimal('0.00'):
                             if hrs > standard_daily_hours:
                                 total_overtime_hours += (hrs - standard_daily_hours)
-                            elif hrs < standard_daily_hours:
-                                total_shortfall_hours += (standard_daily_hours - hrs)
+                            else:
+                                target = standard_daily_hours * half if rec.date in halves else standard_daily_hours
+                                total_shortfall_hours += max(Decimal(0), target - hrs)
 
                     elif rec.status == AttendanceRecord.Status.HALF_DAY:
                         present_days += Decimal('0.5')
@@ -219,6 +309,8 @@ class PayrollService:
                         elif hrs < target:
                             total_shortfall_hours += (target - hrs)
 
+                    elif rec.date in halves:
+                        continue
                     elif rec.status == AttendanceRecord.Status.PAID_LEAVE:
                         paid_leave_days += Decimal('1.0')
 
@@ -229,7 +321,12 @@ class PayrollService:
                 total_shortfall_hours = total_shortfall_hours.quantize(Decimal('0.01'))
             else:
                 # Fallback if no punch records exist for this period
-                present_days = total_days_in_period
+                present_days = total_days_in_period - len(halves) * half
+
+            paid_halves = sum(halves.values())
+            paid_leave_days += half * paid_halves
+            unpaid_halves = half * (len(halves) - paid_halves)
+            unpaid_leave_days += unpaid_halves
 
             # EARNINGS
             if salary_type == 'HOURLY':
@@ -266,10 +363,14 @@ class PayrollService:
             # 4. Unpaid Leave / Absent Cut
             unpaid_leave_deduction = Decimal('0.00')
             if salary_type != "HOURLY" and enable_unpaid_leave_deduction and unpaid_leave_days > Decimal('0.00'):
-                unpaid_leave_deduction = (unpaid_leave_days * daily_rate).quantize(Decimal('0.01'))
+                # Daily wages already use the worked fraction of a half-leave day.
+                chargeable = unpaid_leave_days - unpaid_halves if salary_type == 'DAILY' else unpaid_leave_days
+                unpaid_leave_deduction = (chargeable * daily_rate).quantize(Decimal('0.01'))
 
             # 5. Advance / Loan deduction
-            advance_deduction = advance_totals.get(emp.pk, Decimal('0.00'))
+            payable = max(Decimal('0'), gross_salary - pf_deduction - tax_deduction
+                          - shortfall_deduction - unpaid_leave_deduction)
+            advance_deduction = min(advance_totals.get(emp.pk, Decimal('0.00')), payable)
 
             total_emp_deductions = (pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction + advance_deduction).quantize(Decimal('0.01'))
             net_salary = max(Decimal('0.00'), (gross_salary - total_emp_deductions).quantize(Decimal('0.01')))
@@ -380,6 +481,14 @@ class PayrollService:
     @classmethod
     @transaction.atomic
     def approve_and_lock(cls, payroll_run, approved_by):
+        # The API holds the payroll row lock while checking the latest calculation.
+        if AttendanceCorrection.objects.filter(
+            attendance__business_id=payroll_run.business_id,
+            attendance__date__range=(payroll_run.period_start, payroll_run.period_end),
+            attendance__employee_id__in=payroll_run.items.values('employee_id'),
+            status=AttendanceCorrection.Status.APPROVED, reviewed_at__gt=payroll_run.updated_at,
+        ).exists():
+            raise ValidationError({'attendance': ['Attendance was corrected. Recalculate payroll before approval.']})
         payroll_run.status = PayrollRun.Status.APPROVED
         payroll_run.approved_by = approved_by
         payroll_run.locked_at = timezone.now()
@@ -387,26 +496,27 @@ class PayrollService:
 
         payroll_run.items.update(status=PayrollItem.Status.APPROVED)
 
-        # Apply advance recoveries towards employee balance
-        for item in payroll_run.items.all():
-            if item.advance_deduction > Decimal('0.00'):
-                advances = Advance.objects.filter(
-                    employee=item.employee,
-                    status__in=[Advance.Status.APPROVED, Advance.Status.DISBURSED, Advance.Status.DEDUCTING],
-                    remaining_balance__gt=Decimal('0.00')
-                )
-                rem = item.advance_deduction
-                for adv in advances:
-                    if rem <= Decimal('0.00'):
-                        break
-                    ded = min(rem, adv.remaining_balance)
-                    adv.remaining_balance -= ded
-                    rem -= ded
-                    if adv.remaining_balance <= Decimal('0.00'):
-                        adv.status = Advance.Status.COMPLETED
-                    else:
-                        adv.status = Advance.Status.DEDUCTING
-                    adv.save(update_fields=['remaining_balance', 'status', 'updated_at'])
+        # Lock in a consistent order, then debit each installment at most once for this month.
+        recoveries = payroll_run.items.filter(advance_deduction__gt=0)
+        schedule = cls.advance_schedule(payroll_run.business, recoveries.values('employee_id'), lock=True)
+        end = payroll_run.period_end
+        updated = []
+        for item in recoveries:
+            remaining = item.advance_deduction
+            for start, amount, advance in schedule[item.employee_id]:
+                if start > end or remaining <= 0:
+                    continue
+                debit = min(remaining, amount)
+                remaining -= debit
+                advance.remaining_balance -= debit
+                advance.status = Advance.Status.DEDUCTING if advance.remaining_balance else Advance.Status.COMPLETED
+                advance.deduction_start_month = date(end.year + end.month // 12, end.month % 12 + 1, 1)
+                advance.updated_at = timezone.now()
+                updated.append(advance)
+            if remaining:
+                raise ValidationError('Advance balances have changed. Recalculate the payroll before approving.')
+        Advance.objects.bulk_update(updated, ['remaining_balance', 'status', 'deduction_start_month', 'updated_at'],
+                                    batch_size=200)
 
         # Generate Payslips for each item with collision-proof unique numbers
         idx = 1

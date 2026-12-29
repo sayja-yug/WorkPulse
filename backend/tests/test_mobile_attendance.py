@@ -31,9 +31,9 @@ class MobileAttendanceTests(SimpleTestCase):
         self.assertFalse(AttendanceService.validate_geofence(0, 0.01, branch)[0])
 
     @patch('apps.attendance.views.Employee.objects.select_for_update')
-    @patch('apps.attendance.views.AttendanceRecord.objects.filter')
+    @patch('apps.attendance.views.AttendanceRecord.objects.select_for_update')
     def test_duplicate_and_locked_punch(self, records, lock):
-        records.return_value.filter.return_value.first.return_value = self.record
+        records.return_value.filter.return_value.filter.return_value.first.return_value = self.record
         with self.assertRaises(AttendanceChanged):
             check_snapshot(self.request, self.staff, 'IN')
         self.request.headers['X-Attendance-Version'] = self.now.isoformat()
@@ -43,9 +43,9 @@ class MobileAttendanceTests(SimpleTestCase):
             check_snapshot(self.request, self.staff, 'OUT')
 
     @patch('apps.attendance.views.Employee.objects.select_for_update')
-    @patch('apps.attendance.views.AttendanceRecord.objects.filter')
+    @patch('apps.attendance.views.AttendanceRecord.objects.select_for_update')
     def test_overnight_and_no_open_shift(self, records, lock):
-        records.return_value.filter.return_value.first.side_effect = [None, self.record, None, None]
+        records.return_value.filter.return_value.filter.return_value.first.side_effect = [None, self.record, None, None]
         self.request.headers['X-Attendance-Version'] = self.now.isoformat()
         check_snapshot(self.request, self.staff, 'OUT')
         self.request.headers['X-Attendance-Version'] = 'empty'

@@ -1,5 +1,9 @@
+from datetime import datetime
+
 from django.utils import timezone
 from rest_framework import serializers
+
+from common.query import PageQuery
 from .models import Employee, EmployeeDocument, EmploymentHistory
 from .services import business_today, completed_tenure
 
@@ -13,7 +17,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
     base_salary = serializers.SerializerMethodField()
     tenure = serializers.SerializerMethodField()
 
-    def get_tenure(self, obj):
+    def get_tenure(self, obj) -> str:
         return completed_tenure(obj.joining_date, obj.deactivated_on or business_today(obj.business))
 
     def validate(self, attrs):
@@ -48,7 +52,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
     onboarding_progress = serializers.SerializerMethodField()
     bank_fields = ('bank_name', 'bank_account_number', 'bank_ifsc_code')
 
-    def get_onboarding_progress(self, employee):
+    def get_onboarding_progress(self, employee) -> dict[str, bool]:
         return {
             'phone': bool(employee.phone.strip()),
             'aadhaar': bool(employee.aadhaar_number.strip()),
@@ -72,11 +76,11 @@ class EmployeeSerializer(serializers.ModelSerializer):
             raise PermissionDenied('Bank details require permission to access employee banking information.')
         return super().to_internal_value(data)
 
-    def get_base_salary(self, obj):
+    def get_base_salary(self, obj) -> float | None:
         struct = obj.salary_structures.filter(is_current=True).first()
         return float(struct.base_salary) if struct else None
 
-    def get_age(self, obj):
+    def get_age(self, obj) -> int | None:
         if obj.date_of_birth:
             today = timezone.now().date()
             dob = obj.date_of_birth
@@ -99,7 +103,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
     managed_branch_id = serializers.SerializerMethodField()
     managed_branch_name = serializers.SerializerMethodField()
 
-    def get_is_branch_manager(self, obj):
+    def get_is_branch_manager(self, obj) -> bool:
         if not obj.user:
             return False
         from apps.accounts.models import UserRole
@@ -109,7 +113,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
             role__code='BRANCH_MANAGER'
         ).exists()
 
-    def get_managed_branch_id(self, obj):
+    def get_managed_branch_id(self, obj) -> str | None:
         if not obj.user:
             return None
         from apps.accounts.models import UserRole
@@ -121,7 +125,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
         ).first()
         return str(ur.branch_id) if ur else None
 
-    def get_managed_branch_name(self, obj):
+    def get_managed_branch_name(self, obj) -> str | None:
         if not obj.user:
             return None
         from apps.accounts.models import UserRole
@@ -154,6 +158,18 @@ class EmployeeSerializer(serializers.ModelSerializer):
         }
 
 
+class EmployeeListQuery(PageQuery):
+    status = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    branch = serializers.UUIDField(required=False)
+    is_field_employee = serializers.BooleanField(required=False)
+
+    def validate_status(self, value):
+        value = value.upper()
+        if value and value not in (*Employee.Status.values, 'INACTIVE_3_DAYS', 'DEACTIVATED', 'RESIGNED'):
+            raise serializers.ValidationError('Unknown employee status.')
+        return value
+
+
 class EmployeeListSerializer(serializers.ModelSerializer):
     avatar = serializers.ImageField(source='user.avatar', read_only=True, allow_null=True)
     full_name = serializers.ReadOnlyField()
@@ -181,24 +197,24 @@ class EmployeeListSerializer(serializers.ModelSerializer):
                 business=obj.business, role__code='BRANCH_MANAGER').select_related('branch'))
         return obj._manager_roles
 
-    def get_is_branch_manager(self, obj):
+    def get_is_branch_manager(self, obj) -> bool:
         return bool(self._manager_roles(obj))
 
-    def get_managed_branch_id(self, obj):
+    def get_managed_branch_id(self, obj) -> str | None:
         return next((str(r.branch_id) for r in self._manager_roles(obj) if r.branch_id), None)
 
-    def get_managed_branch_name(self, obj):
+    def get_managed_branch_name(self, obj) -> str | None:
         return next((r.branch.name for r in self._manager_roles(obj) if r.branch_id), None)
 
-    def get_base_salary(self, obj):
+    def get_base_salary(self, obj) -> float | None:
         if hasattr(obj, 'list_salary'):
             return float(obj.list_salary) if obj.list_salary is not None else None
         struct = obj.salary_structures.filter(is_current=True).first()
         return float(struct.base_salary) if struct else None
 
-    def get_age(self, obj):
+    def get_age(self, obj) -> int | None:
         if obj.date_of_birth:
-            today = timezone.now().date()
+            today = business_today(obj.business)
             dob = obj.date_of_birth
             return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
         return None
@@ -207,20 +223,20 @@ class EmployeeListSerializer(serializers.ModelSerializer):
         if hasattr(obj, 'today_punches'):
             return obj.today_punches[0] if obj.today_punches else None
         if not hasattr(obj, '_cached_today_record'):
-            today = timezone.now().date()
+            today = business_today(obj.business)
             from apps.attendance.models import AttendanceRecord
             obj._cached_today_record = AttendanceRecord.objects.filter(employee=obj, date=today).first()
         return obj._cached_today_record
 
-    def get_is_punched_in(self, obj):
+    def get_is_punched_in(self, obj) -> bool:
         rec = self._get_today_record(obj)
         return bool(rec and rec.check_in and not rec.check_out)
 
-    def get_check_in_time(self, obj):
+    def get_check_in_time(self, obj) -> datetime | None:
         rec = self._get_today_record(obj)
         return rec.check_in if rec else None
 
-    def get_duty_status(self, obj):
+    def get_duty_status(self, obj) -> str:
         if obj.status in ('INACTIVE', 'TERMINATED', 'RESIGNED', 'ABSCONDING'):
             return obj.status
         unpunched = self.get_unpunched_days(obj)
@@ -233,16 +249,16 @@ class EmployeeListSerializer(serializers.ModelSerializer):
             return str(obj.list_last_punch) if obj.list_last_punch else None
         if not hasattr(obj, '_cached_last_punch'):
             from apps.attendance.models import AttendanceRecord
-            last_rec = AttendanceRecord.objects.filter(employee=obj, check_in__isnull=False).order_by('-date').first()
+            last_rec = AttendanceRecord.objects.filter(employee=obj, check_in__isnull=False, date__lte=business_today(obj.business)).order_by('-date').first()
             obj._cached_last_punch = str(last_rec.date) if last_rec else None
         return obj._cached_last_punch
 
-    def get_last_punch_date(self, obj):
+    def get_last_punch_date(self, obj) -> str | None:
         return self._get_last_punch_date(obj)
 
-    def get_unpunched_days(self, obj):
+    def get_unpunched_days(self, obj) -> int:
         from datetime import date
-        today = timezone.now().date()
+        today = business_today(obj.business)
         last_date = self._get_last_punch_date(obj)
         if last_date:
             try:

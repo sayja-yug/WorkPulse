@@ -25,7 +25,7 @@ def custom_exception_handler(exc, context):
     """
     # Convert Django exceptions to DRF exceptions
     if isinstance(exc, DjangoValidationError):
-        exc = exceptions.ValidationError(detail=exc.messages)
+        exc = exceptions.ValidationError(detail=getattr(exc, 'message_dict', exc.messages))
     elif isinstance(exc, Http404):
         exc = exceptions.NotFound()
     elif isinstance(exc, PermissionDenied):
@@ -99,19 +99,8 @@ def _get_error_message(exc):
 
 
 def _get_error_details(data):
-    """Extract error details from response data."""
+    """DRF ErrorDetail is a string subclass. Preserve nested lists and dictionaries."""
     if isinstance(data, dict):
-        # Remove non_field_errors and flatten
-        details = {}
-        for key, value in data.items():
-            if key == 'detail':
-                continue
-            if isinstance(value, list):
-                details[key] = [str(v) for v in value]
-            else:
-                details[key] = str(value)
-        return details
-    if isinstance(data, list):
-        return [str(item) for item in data]
-    return {}
-
+        return {key: value for key, value in data.items()
+                if key != 'detail' or not isinstance(value, str)}
+    return data if isinstance(data, list) else {}

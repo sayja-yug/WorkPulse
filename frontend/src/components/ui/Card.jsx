@@ -1,6 +1,11 @@
 import React, { forwardRef } from 'react';
 
-export const Card = forwardRef(({
+export const Card = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'> & {hoverEffect?: boolean}} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   children,
   className = '',
   hoverEffect = false,
@@ -23,7 +28,12 @@ export const Card = forwardRef(({
 });
 Card.displayName = 'Card';
 
-export const CardHeader = forwardRef(({
+export const CardHeader = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -43,7 +53,12 @@ export const CardHeader = forwardRef(({
 });
 CardHeader.displayName = 'CardHeader';
 
-export const CardTitle = forwardRef(({
+export const CardTitle = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'h3'> & {as?: 'h1'|'h2'|'h3'|'h4'|'h5'|'h6'}} props
+ * @param {React.ForwardedRef<React.ElementRef<'h3'>>} ref
+ */
+({
   children,
   className = '',
   as: Component = 'h3',
@@ -61,7 +76,12 @@ export const CardTitle = forwardRef(({
 });
 CardTitle.displayName = 'CardTitle';
 
-export const CardDescription = forwardRef(({
+export const CardDescription = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'p'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'p'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -78,7 +98,12 @@ export const CardDescription = forwardRef(({
 });
 CardDescription.displayName = 'CardDescription';
 
-export const CardContent = forwardRef(({
+export const CardContent = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   children,
   className = '',
   ...props
@@ -95,7 +120,12 @@ export const CardContent = forwardRef(({
 });
 CardContent.displayName = 'CardContent';
 
-export const CardFooter = forwardRef(({
+export const CardFooter = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'div'>} props
+ * @param {React.ForwardedRef<React.ElementRef<'div'>>} ref
+ */
+({
   children,
   className = '',
   ...props

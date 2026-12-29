@@ -7,7 +7,9 @@ from django.db.models import Case, IntegerField, Q, Value, When
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.accounts.services import PermissionService
 from apps.attendance.scope import workforce_scope
-from datetime import datetime
+from datetime import datetime, timedelta
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from common.query import validated_query
 from django.http import HttpResponse
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -15,13 +17,14 @@ from openpyxl.utils import get_column_letter
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from common.mixins import TenantViewSetMixin
+from common.mixins import PrivateResponseMixin, TenantViewSetMixin
 from common.permissions import HasPermission, IsBusinessMember
 from apps.notifications.services import notify_employee, notify_business_managers
 from .models import Employee, EmployeeDocument, EmploymentHistory
 from .serializers import (
     EmployeeSerializer,
     EmployeeListSerializer,
+    EmployeeListQuery,
     EmployeeDocumentSerializer,
     EmploymentHistorySerializer
 )
@@ -30,7 +33,8 @@ from .services import EmployeeService, business_today
 logger = logging.getLogger(__name__)
 
 
-class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+@extend_schema_view(list=extend_schema(parameters=[EmployeeListQuery]))
+class EmployeeViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = EmployeeSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     http_method_names = ['get', 'post', 'patch', 'put', 'head', 'options']
@@ -52,7 +56,11 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return self.queryset.none()
         business = self.request.business
+        filters = validated_query(self.request, EmployeeListQuery) if self.action in ('list', 'export_excel') else {}
+        today = business_today(business)
         employees, _ = workforce_scope(self.request, business)
         qs = employees.select_related('business', 'branch', 'department', 'designation', 'user').order_by(
             Case(When(status__in=['INACTIVE', 'TERMINATED', 'ABSCONDING'], then=Value(1)),
@@ -62,12 +70,11 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
 
         if self.action == 'list':
             from django.db.models import OuterRef, Prefetch, Subquery
-            from django.utils import timezone
             from apps.accounts.models import UserRole
             from apps.attendance.models import AttendanceRecord
             from apps.payroll.models import EmployeeSalaryStructure
 
-            punches = AttendanceRecord.objects.filter(business=business, check_in__isnull=False)
+            punches = AttendanceRecord.objects.filter(business=business, check_in__isnull=False, date__lte=today)
             salaries = EmployeeSalaryStructure.objects.filter(business=business, is_current=True)
             managers = UserRole.objects.filter(business=business, role__code='BRANCH_MANAGER')
             qs = qs.annotate(
@@ -77,7 +84,7 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                                      .values('base_salary')[:1]),
             ).prefetch_related(
                 Prefetch('attendance_records', to_attr='today_punches',
-                         queryset=punches.filter(date=timezone.now().date())
+                         queryset=punches.filter(date=today)
                          .only('employee_id', 'check_in', 'check_out')),
                 Prefetch('user__user_roles', to_attr='manager_roles',
                          queryset=managers.select_related('branch')),
@@ -86,31 +93,19 @@ class EmployeeViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         if self.action in ('retrieve', 'history') and not PermissionService.has_permissions(self.request.user, business, ['employee.view']):
             return qs.filter(user=self.request.user)
 
-        status_param = self.request.query_params.get('status')
-        if not status_param:
-            return qs
-
-        status_param = status_param.strip().upper()
-        from apps.attendance.models import AttendanceRecord
-        from datetime import timedelta
-
-        today = business_today(business)
-        threshold_date = today - timedelta(days=3)
-
-        # Employee IDs who logged at least one punch-in within the last 3 days
-        business = getattr(self.request, 'business', None)
-        att_qs = AttendanceRecord.objects.filter(check_in__isnull=False, date__gte=threshold_date)
-        if business:
-            att_qs = att_qs.filter(business=business)
-        recently_active_ids = att_qs.values_list('employee_id', flat=True).distinct()
-
+        status_param = filters.get('status')
         if status_param == 'INACTIVE_3_DAYS':
-            return qs.filter(status=Employee.Status.ACTIVE, joining_date__lt=threshold_date).exclude(id__in=recently_active_ids)
+            from apps.attendance.models import AttendanceRecord
+
+            cutoff = today - timedelta(days=3)
+            # A last punch exactly three days ago already counts as inactive.
+            recent = AttendanceRecord.objects.filter(
+                business=business, check_in__isnull=False, date__gt=cutoff, date__lte=today,
+            ).values('employee_id')
+            return qs.filter(status=Employee.Status.ACTIVE, joining_date__lte=cutoff).exclude(pk__in=recent)
         if status_param == 'DEACTIVATED':
             return qs.filter(deactivated_on__isnull=False)
-        if status_param in Employee.Status.values or status_param == 'RESIGNED':
-            return qs.filter(status=status_param)
-        return qs
+        return qs.filter(status=status_param) if status_param else qs
 
     def get_serializer_class(self):
         if self.action == 'list':

@@ -36,7 +36,7 @@ def monthly_statements(records, business, periods):
         'employee_code', 'first_name', 'last_name'
     ).annotate(
         rate=Subquery(rates.values('base_salary')[:1])).in_bulk()
-    advances = PayrollService.advance_deductions(business, employee_ids)
+    advances = PayrollService.advance_schedule(business, employee_ids)
     by_month = defaultdict(list)
     for pk, month in periods:
         by_month[month].append(pk)
@@ -46,8 +46,8 @@ def monthly_statements(records, business, periods):
         selected |= Q(employee_id__in=ids, date__range=(month, min(end, today)))
     grouped = defaultdict(list)
     # Monthly summaries are read-only. Avoid constructing a deferred model for every day.
-    rows = records.filter(selected).order_by('date').values_list(
-        'employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out',
+    rows = PayrollService.with_half_leave(records.filter(selected), business).order_by('date').values_list(
+        'employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out', 'half_leave',
         named=True,
     )
     for rec in rows.iterator(chunk_size=1000):
@@ -64,7 +64,9 @@ def monthly_statements(records, business, periods):
         if employee.rate and employee.rate > 0:
             wages = PayrollService.hourly_earnings(grouped[pk, month], employee.rate, policy)
             pf, tax = PayrollService.basic_deductions(wages['basic'])
-            advance = advances.get(pk, Decimal('0.00'))
+            end = month.replace(day=monthrange(month.year, month.month)[1])
+            due = PayrollService.due_installments(advances.get(pk, ()), end)
+            advance = min(due, max(Decimal('0.00'), wages['gross'] - pf - tax))
             net = max(Decimal('0.00'), wages['gross'] - pf - tax - advance)
             row.update(wages, pf=pf, tax=tax, advance=advance, net=net)
         results.append(row)

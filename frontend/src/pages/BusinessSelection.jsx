@@ -15,9 +15,19 @@ export const BusinessSelection = () => {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', phone: '', city: '', currency: 'INR' });
 
+  const [selecting, setSelecting] = useState(false);
+  const [selectionError, setSelectionError] = useState('');
   const handleSelect = async (bizId) => {
-    await selectBusiness(bizId);
-    navigate('/');
+    setSelecting(true);
+    setSelectionError('');
+    try {
+      await selectBusiness(bizId);
+      navigate('/');
+    } catch {
+      setSelectionError('This company could not be opened. Refresh your list and try again.');
+    } finally {
+      setSelecting(false);
+    }
   };
 
   const handleCreate = async (e) => {
@@ -77,11 +87,13 @@ export const BusinessSelection = () => {
           </div>
 
           <button type="button" onClick={() => navigate('/')} className="text-xs underline">Back to dashboard</button>
+          {selectionError && <p role="alert" className="text-sm text-red-700">{selectionError}</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {businesses.map((biz) => (
               <button
                 key={biz.id}
                 type="button"
+                disabled={selecting}
                 onClick={() => handleSelect(biz.id)}
                 className="text-left p-4 rounded-xl border border-zinc-200  hover:border-zinc-950  bg-white  hover:bg-zinc-50  transition-all group flex items-center justify-between cursor-pointer shadow-subtle"
               >

@@ -1,6 +1,11 @@
 import React, { forwardRef } from 'react';
 
-export const Switch = forwardRef(({
+export const Switch = forwardRef(
+/**
+ * @param {React.ComponentPropsWithoutRef<'input'> & {label?: string, description?: React.ReactNode}} props
+ * @param {React.ForwardedRef<React.ElementRef<'input'>>} ref
+ */
+({
   label,
   description,
   id,

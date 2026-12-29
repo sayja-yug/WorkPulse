@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearCredentials, installSession, sessionScope } from './session';
 import { createLookupCache } from './lookupCache';
 
 const getBaseUrl = () => {
@@ -10,7 +11,7 @@ const getBaseUrl = () => {
   return url;
 };
 
-const api = axios.create({
+const client = axios.create({
   baseURL: getBaseUrl(),
   headers: {
     'Content-Type': 'application/json',
@@ -18,31 +19,48 @@ const api = axios.create({
 });
 
 const lookups = createLookupCache(
-  path => api.get(path).then(response => response.data),
-  () => JSON.stringify([localStorage.getItem('refresh_token') || localStorage.getItem('access_token'), localStorage.getItem('active_business_id')]),
+  path => client.get(path).then(response => response.data),
+  () => sessionScope(localStorage),
 );
-api.lookup = path => lookups.read(path).then(data => ({ data }));
-window.addEventListener('storage', () => lookups.clear());
+const api = Object.assign(client, {
+  lookup: path => lookups.read(path).then(data => ({ data })),
+  clearLookups: lookups.clear,
+});
+window.addEventListener('storage', event => {
+  if (event.key === 'workpulse_session' || event.key === 'active_business_id' || event.key === null) {
+    lookups.clear();
+    window.location.reload();
+  }
+});
 
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-
-    const businessId = localStorage.getItem('active_business_id');
-    if (config.businessId && config.businessId !== businessId) {
-      return Promise.reject(new Error('Company changed. Refresh this page.'));
-    }
-    if (businessId) {
-      config.headers['X-Business-ID'] = businessId;
-    }
-
-    return config;
+installSession(client, {
+  storage: localStorage,
+  lock: work => navigator.locks ? navigator.locks.request('workpulse-session-refresh', work) : work(),
+  rotate: async refresh => {
+    const response = await axios.post(`${getBaseUrl()}/auth/token/refresh/`, { refresh }, { timeout: 15000 });
+    return response.data;
   },
-  (error) => Promise.reject(error)
-);
+  expire: () => {
+    clearCredentials(localStorage);
+    sessionStorage.removeItem('business_confirmed');
+    lookups.clear();
+    window.location.replace('/login');
+  },
+});
+
+// Clear local credentials immediately. Sign-out must also work offline.
+export function signOut() {
+  const refresh = localStorage.getItem('refresh_token');
+  const access = localStorage.getItem('access_token');
+  clearCredentials(localStorage);
+  sessionStorage.removeItem('business_confirmed');
+  lookups.clear();
+  if (access && refresh) {
+    axios.post(`${getBaseUrl()}/auth/logout/`, { refresh }, {
+      headers: { Authorization: 'Bearer ' + access }, timeout: 5000,
+    }).catch(() => {});
+  }
+}
 
 api.interceptors.response.use(
   (response) => {
@@ -53,30 +71,6 @@ api.interceptors.response.use(
     }
     return response;
   },
-  async (error) => {
-    const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest?._retry) {
-      originalRequest._retry = true;
-      const refresh = localStorage.getItem('refresh_token');
-      if (refresh) {
-        try {
-          const res = await axios.post(`${getBaseUrl()}/auth/token/refresh/`, { refresh }, { timeout: 15000 });
-          const newAccess = res.data.access;
-          localStorage.setItem('access_token', newAccess);
-          originalRequest.headers.Authorization = `Bearer ${newAccess}`;
-          return api(originalRequest);
-        } catch (refreshError) {
-          if (!refreshError.response || refreshError.response.status >= 500) {
-            return Promise.reject(refreshError);
-          }
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          window.location.href = '/login';
-        }
-      }
-    }
-    return Promise.reject(error);
-  }
 );
 
 export default api;

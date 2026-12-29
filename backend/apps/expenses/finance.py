@@ -1,12 +1,10 @@
 """Company finance read model. Earned wages use the work month, cash uses the payment date."""
 from calendar import monthrange
-from datetime import date
 from decimal import Decimal
 from itertools import islice
 
 from django.db.models import Count, F, Q, Sum, Value
 from django.utils import timezone
-from rest_framework import serializers
 
 from apps.accounts.services import PermissionService
 from apps.attendance.models import AttendanceRecord
@@ -18,17 +16,9 @@ from .models import CashTransaction, Expense
 ZERO = Decimal('0.00')
 
 
-def month_range(request, business):
-    raw = request.query_params.get('month')
-    if raw is None:
+def month_range(business, first=None):
+    if first is None:
         first = timezone.localdate(timezone=business_zone(business)).replace(day=1)
-    else:
-        try:
-            first = date.fromisoformat(raw + '-01')
-            if first.isoformat()[:7] != raw:
-                raise ValueError
-        except ValueError:
-            raise serializers.ValidationError({'month': 'Use a valid month in YYYY-MM format.'})
     return first, first.replace(day=monthrange(first.year, first.month)[1])
 
 

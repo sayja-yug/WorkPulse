@@ -5,13 +5,20 @@ from datetime import timedelta
 from django.contrib.auth import update_session_auth_hash
 from django.db import models, transaction
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema, OpenApiParameter
 from rest_framework import generics, permissions, serializers, status, views
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from common.mixins import PrivateListMixin, PrivateResponseMixin
+from common.pagination import optional_data_page
+from common.query import PageQuery
+from common.schema import data_page, fields, obj, responses, success
 from common.permissions import HasPermission, IsBusinessMember, IsBusinessOwner, resolve_business
 
 from .models import Invitation, Permission, Role, User, UserRole
@@ -33,6 +40,7 @@ from .serializers import (
     UserUpdateSerializer,
 )
 from .services import AuthService, PermissionService
+from .session import company_directory, session_data, workspace_grants
 from .provisioning import ActiveOwner, require_owner
 
 logger = logging.getLogger(__name__)
@@ -40,46 +48,61 @@ logger = logging.getLogger(__name__)
 
 # ─── Authentication Views ───────────────────────────────────────────────
 
-class LoginView(TokenObtainPairView):
+SESSION_OPTION = OpenApiParameter(
+    name='include', type=str, enum=['session'],
+    description='Include the active company, memberships, roles, permissions and assigned branch.',
+)
+SESSION_BRANCH = {**obj(**fields('string', 'id name city')), 'nullable': True}
+SESSION_USER = obj(
+    **fields('string', 'id email first_name last_name full_name role'),
+    active_business={'type': 'string', 'nullable': True}, assigned_branch=SESSION_BRANCH,
+)
+WORKSPACE_FIELDS = {
+    'active_business_id': {'type': 'string', 'nullable': True},
+    'user': SESSION_USER, 'assigned_branch': SESSION_BRANCH,
+    'roles': {'type': 'array', 'items': {'type': 'string'}},
+    'permissions': {'type': 'array', 'items': {'type': 'string'}},
+}
+SESSION_FIELDS = {
+    **WORKSPACE_FIELDS, 'mobile_api_version': {'type': 'integer'},
+    'businesses': {'type': 'array', 'items': obj(
+        **fields('string', 'id name city slug currency timezone'), is_owner={'type': 'boolean'},
+    )},
+}
+
+
+class LoginView(PrivateResponseMixin, TokenObtainPairView):
     """Login with email and password, returns JWT tokens."""
     serializer_class = CustomTokenObtainPairSerializer
 
+    @extend_schema(parameters=[SESSION_OPTION], responses=responses(success(obj(
+        **fields('string', 'access refresh'), **SESSION_FIELDS,
+    ))))
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        response = super().post(request, *args, **kwargs)
-        if response.status_code == 200:
-            # Create session record
-            user = User.objects.get(email=request.data.get('email'))
-            AuthService.create_session(user, request)
-            response.data = {
-                'success': True,
-                'data': response.data,
-            }
-        return response
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        AuthService.create_session(serializer.user, request)
+        return Response({'success': True, 'data': serializer.validated_data})
 
 
-class LogoutView(views.APIView):
-    """Logout by blacklisting the refresh token."""
+class LogoutView(PrivateResponseMixin, views.APIView):
+    """Sign out the current session. Repeated sign-outs are safe."""
 
     def post(self, request):
-        try:
-            refresh_token = request.data.get('refresh')
-            if refresh_token:
-                token = RefreshToken(refresh_token)
-                token.blacklist()
-            return Response(
-                {'success': True, 'data': {'message': 'Logged out successfully.'}},
-                status=status.HTTP_200_OK,
-            )
-        except Exception:
-            return Response(
-                {'success': True, 'data': {'message': 'Logged out.'}},
-                status=status.HTTP_200_OK,
-            )
+        refresh = request.data.get('refresh') if isinstance(request.data, dict) else None
+        if isinstance(refresh, str) and refresh:
+            try:
+                token = RefreshToken(refresh)
+                if str(token.get(api_settings.USER_ID_CLAIM)) == str(request.user.pk):
+                    token.blacklist()
+            except TokenError:
+                pass  # Already expired or revoked.
+        return Response({'success': True, 'data': {'message': 'Logged out.'}})
 
 
-class TokenRefreshView(TokenRefreshView):
-    """Refresh access token using refresh token."""
-    pass
+class SessionRefreshView(PrivateResponseMixin, TokenRefreshView):
+    """Keep rotated credentials out of response caches."""
 
 
 class ForgotPasswordView(views.APIView):
@@ -142,58 +165,29 @@ class ChangePasswordView(views.APIView):
 
 # ─── Profile Views ──────────────────────────────────────────────────────
 
-class ProfileView(views.APIView):
+class ProfileView(PrivateResponseMixin, views.APIView):
     """Get or update the current user's profile."""
 
+    @extend_schema(parameters=[SESSION_OPTION], responses=responses(success({
+        'anyOf': [SESSION_USER, obj(**SESSION_FIELDS)],
+    })))
     def get(self, request):
-        user = request.user
-        profile = UserSerializer(user).data
-        if request.query_params.get('include') != 'session':
-            return Response({'success': True, 'data': profile})
-
-        from apps.businesses.models import Business
-        companies = list(Business.objects.filter(
-            memberships__user=user, memberships__is_active=True, is_active=True,
-        ).annotate(owner_member=models.F('memberships__is_owner')).order_by(
-            'memberships__joined_at', 'pk'
-        ).only('name', 'slug', 'city', 'currency'))
-        requested_id = request.headers.get('X-Business-ID')
-        active = next((company for company in companies if str(company.pk) == requested_id),
-                      companies[0] if companies else None)
-        roles = []
-        grants = []
-        assigned_branch = None
-        if active:
-            roles = PermissionService.get_user_roles(user, active)
-            grants = sorted(PermissionService.get_user_permissions(user, active))
-            assigned_branch = PermissionService.get_assigned_branch(user, active)
-
-        return Response({'success': True, 'data': {
-            'user': profile,
-            'mobile_api_version': 1,
-            'businesses': [
-                {'id': company.pk, 'name': company.name, 'slug': company.slug,
-                 'city': company.city, 'currency': company.currency, 'is_owner': company.owner_member}
-                for company in companies
-            ],
-            'active_business_id': active.pk if active else None,
-            'roles': roles,
-            'permissions': grants,
-            'assigned_branch': assigned_branch,
-        }})
+        session = session_data(request.user, request.headers.get('X-Business-ID'))
+        data = session if request.query_params.get('include') == 'session' else session['user']
+        return Response({'success': True, 'data': data})
 
 
-class VerifyAccountView(views.APIView):
+class VerifyAccountView(PrivateResponseMixin, views.APIView):
     """Verify the authenticated user's email/phone during onboarding."""
 
     def patch(self, request):
         serializer = UserUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response({'success': True, 'data': UserSerializer(request.user).data})
+        return Response({'success': True, 'data': session_data(request.user, request.headers.get('X-Business-ID'))['user']})
 
 
-class ProfileAvatarView(views.APIView):
+class ProfileAvatarView(PrivateResponseMixin, views.APIView):
     """Upload user avatar."""
     parser_classes = [MultiPartParser]
 
@@ -205,83 +199,46 @@ class ProfileAvatarView(views.APIView):
             )
         request.user.avatar = request.FILES['avatar']
         request.user.save(update_fields=['avatar'])
-        return Response({'success': True, 'data': UserSerializer(request.user).data})
+        return Response({'success': True, 'data': session_data(request.user, request.headers.get('X-Business-ID'))['user']})
 
 
-class UserBusinessesView(views.APIView):
+class UserBusinessesView(PrivateResponseMixin, views.APIView):
     """List businesses the current user belongs to."""
 
     def get(self, request):
-        from apps.businesses.models import BusinessMembership
-        from apps.businesses.serializers import BusinessListSerializer
-
-        memberships = BusinessMembership.objects.filter(
-            user=request.user, is_active=True
-        ).select_related('business')
-
-        businesses = [m.business for m in memberships]
-        serializer = BusinessListSerializer(businesses, many=True)
-
-        data = serializer.data
-        # Annotate with user's roles in each business
-        for i, membership in enumerate(memberships):
-            roles = UserRole.objects.filter(
-                user=request.user, business=membership.business
-            ).select_related('role')
-            data[i]['roles'] = [
-                {'id': str(ur.role.id), 'name': ur.role.name, 'code': ur.role.code}
-                for ur in roles
-            ]
-            data[i]['is_owner'] = membership.is_owner
-
-        return Response({'success': True, 'data': data})
+        return Response({'success': True, 'data': company_directory(request.user)})
 
 
-class SwitchBusinessView(views.APIView):
-    """Switch the user's active business."""
+class SwitchBusinessView(PrivateResponseMixin, views.APIView):
+    """Switch only to an active membership and return the new workspace context."""
 
+    @extend_schema(request=SwitchBusinessSerializer, responses=responses(success(obj(
+        **fields('string', 'business_id business_name'), **WORKSPACE_FIELDS,
+    )), not_found=True))
+    @transaction.atomic
     def post(self, request):
+        from django.shortcuts import get_object_or_404
+        from apps.businesses.models import BusinessMembership
+
         serializer = SwitchBusinessSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        business_id = serializer.validated_data['business_id']
-
-        from apps.businesses.models import BusinessMembership
-        try:
-            membership = BusinessMembership.objects.get(
-                user=request.user,
-                business_id=business_id,
-                is_active=True,
-            )
-        except BusinessMembership.DoesNotExist:
-            return Response(
-                {
-                    'success': False,
-                    'error': {'code': 'NOT_FOUND', 'message': 'Business not found or not a member.'},
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        request.user.active_business_id = business_id
-        request.user.save(update_fields=['active_business_id'])
-
-        # Get user roles and permissions for this business
-        roles = PermissionService.get_user_roles(request.user, membership.business)
-        permissions_list = list(PermissionService.get_user_permissions(request.user, membership.business))
-
-        return Response({
-            'success': True,
-            'data': {
-                'business_id': str(business_id),
-                'business_name': membership.business.name,
-                'roles': roles,
-                'permissions': permissions_list,
-            },
-        })
+        membership = get_object_or_404(
+            BusinessMembership.objects.select_related('business').select_for_update(),
+            user=request.user, business_id=serializer.validated_data['business_id'],
+            is_active=True, business__is_active=True,
+        )
+        business = membership.business
+        if request.user.active_business_id != business.pk:
+            request.user.active_business = business
+            request.user.save(update_fields=['active_business'])
+        request.audit_business = business
+        return Response({'success': True, 'data': {
+            'business_id': str(business.pk), 'business_name': business.name,
+            **workspace_grants(request.user, business),
+        }})
 
 
-# ─── Role & Permission Views ────────────────────────────────────────────
-
-class RoleListView(generics.ListAPIView):
+class RoleListView(PrivateListMixin, generics.ListAPIView):
     """List roles available in the business."""
     serializer_class = RoleListSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
@@ -297,7 +254,7 @@ class RoleListView(generics.ListAPIView):
         return Role.objects.filter(is_system=True, is_active=True).order_by('name', 'pk')
 
 
-class RoleDetailView(generics.RetrieveAPIView):
+class RoleDetailView(PrivateResponseMixin, generics.RetrieveAPIView):
     """Get role details with permissions."""
     serializer_class = RoleSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
@@ -307,7 +264,7 @@ class RoleDetailView(generics.RetrieveAPIView):
         return Role.objects.filter(models.Q(is_system=True) | models.Q(business=self.request.business), is_active=True)
 
 
-class RoleCreateView(generics.CreateAPIView):
+class RoleCreateView(PrivateResponseMixin, generics.CreateAPIView):
     """Create a custom role for the business."""
     serializer_class = RoleSerializer
     required_permissions = ['role.create']
@@ -334,6 +291,8 @@ def validate_assignment(user, business, role, branch_id):
     from apps.branches.models import Branch
     if not PermissionService.can_delegate_role(user, business, role):
         raise PermissionDenied('This role exceeds your delegation permissions.')
+    if role.is_system and role.code == 'BRANCH_MANAGER' and not branch_id:
+        raise serializers.ValidationError({'branch_id': 'Select a branch for the branch manager.'})
     if branch_id and not Branch.objects.filter(business=business, id=branch_id, is_active=True).exists():
         raise serializers.ValidationError({'branch_id': 'Choose a branch in this company.'})
     if not user.is_superuser and PermissionService.get_user_scope(user, business) != 'BUSINESS':
@@ -343,34 +302,60 @@ def validate_assignment(user, business, role, branch_id):
             raise PermissionDenied('Choose a role scoped to this branch.')
 
 
-class MemberGrantsView(views.APIView):
+class MemberGrantInput(serializers.Serializer):
+    user_id = serializers.UUIDField()
+    permissions = serializers.ListField(child=serializers.CharField(max_length=100))
+
+
+class MemberGrantsView(PrivateResponseMixin, views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission, IsBusinessOwner]
     required_permissions = ['role.assign']
 
     def members(self, request):
         from apps.businesses.models import BusinessMembership
+        protected = UserRole.objects.filter(role__is_system=True, role__is_active=True).filter(
+            models.Q(role__code__in=['SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN']) |
+            models.Q(business=request.business, role__code='BUSINESS_OWNER')
+        )
         return BusinessMembership.objects.filter(
-            business=request.business, is_active=True, is_owner=False,
+            business=request.business, is_active=True, is_owner=False, user__is_active=True,
             user__is_superuser=False,
-        ).exclude(user=request.user).exclude(user__user_roles__role__code__in=[
-            'SUPER_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN', 'BUSINESS_OWNER',
-        ]).select_related('user').order_by('user__first_name', 'user__email')
+        ).exclude(user=request.user).exclude(user_id__in=protected.values('user_id')).select_related(
+            'user'
+        ).order_by('user__first_name', 'user__email', 'pk')
 
+    @extend_schema(parameters=[PageQuery], responses=responses(data_page(obj(
+        **fields('string', 'id name email'), permissions={'type': 'array', 'items': {'type': 'string'}},
+    )), paginated=True))
     def get(self, request):
-        allowed = PermissionService.get_user_permissions(request.user, request.business)
-        return Response({'data': [{
+        members, meta = optional_data_page(request, self.members(request))
+        allowed = set(PermissionService.tenant_permissions().filter(
+            code__in=PermissionService.get_user_permissions(request.user, request.business)
+        ).values_list('code', flat=True))
+        inherited = {m.user_id: set() for m in members if m.granted_permissions is None}
+        grants = UserRole.objects.filter(
+            business=request.business, user_id__in=inherited.keys(), role__is_active=True,
+            role__permissions__code__in=allowed,
+        ).values_list('user_id', 'role__permissions__code')
+        for user_id, code in grants:
+            inherited[user_id].add(code)
+        return Response({**meta, 'data': [{
             'id': str(member.user_id), 'name': member.user.full_name or member.user.email,
             'email': member.user.email,
-            'permissions': sorted(PermissionService.get_user_permissions(member.user, request.business) & allowed),
-        } for member in self.members(request)]})
+            'permissions': sorted(inherited[member.user_id] if member.granted_permissions is None
+                                  else set(member.granted_permissions) & allowed),
+        } for member in members]})
 
+    @extend_schema(request=MemberGrantInput, responses=responses(obj(
+        data=obj(permissions={'type': 'array', 'items': {'type': 'string'}})
+    ), not_found=True))
     @transaction.atomic
     def patch(self, request):
         from django.shortcuts import get_object_or_404
-        member = get_object_or_404(self.members(request).select_for_update(), user_id=request.data.get('user_id'))
-        codes = request.data.get('permissions')
-        if not isinstance(codes, list) or not all(isinstance(code, str) for code in codes):
-            raise serializers.ValidationError({'permissions': 'Provide a list of permission codes.'})
+        payload = MemberGrantInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        member = get_object_or_404(self.members(request).select_for_update(), user_id=payload.validated_data['user_id'])
+        codes = payload.validated_data['permissions']
         allowed = set(PermissionService.tenant_permissions().filter(
             code__in=PermissionService.get_user_permissions(request.user, request.business)
         ).values_list('code', flat=True))
@@ -379,10 +364,11 @@ class MemberGrantsView(views.APIView):
         existing = PermissionService.get_user_permissions(member.user, request.business)
         member.granted_permissions = sorted((existing - allowed) | set(codes))
         member.save(update_fields=['granted_permissions', 'updated_at'])
+        transaction.on_commit(lambda: PermissionService.invalidate_cache(member.user_id, member.business_id))
         return Response({'data': {'permissions': sorted(set(codes))}})
 
 
-class UserRoleAssignView(views.APIView):
+class UserRoleAssignView(PrivateResponseMixin, views.APIView):
     """Assign a role to a user in the current business."""
     permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['role.assign']
@@ -420,9 +406,12 @@ class UserRoleAssignView(views.APIView):
 
         # Validate user is a member of the business
         from apps.businesses.models import BusinessMembership
-        if not BusinessMembership.objects.filter(user_id=user_id, business=business, is_active=True).exists():
+        if user_id == request.user.pk or not BusinessMembership.objects.filter(
+            user_id=user_id, business=business, is_active=True, is_owner=False,
+            user__is_active=True, user__is_superuser=False,
+        ).exists():
             return Response(
-                {'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': 'User is not a member of this business.'}},
+                {'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': 'Select an active staff member in this company.'}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -446,7 +435,7 @@ class UserRoleAssignView(views.APIView):
         )
 
 
-class PermissionListView(generics.ListAPIView):
+class PermissionListView(PrivateListMixin, generics.ListAPIView):
     """List all available permissions."""
     serializer_class = PermissionSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
@@ -460,7 +449,7 @@ class PermissionListView(generics.ListAPIView):
     search_fields = ['name', 'code']
 
 
-class UserPermissionsView(views.APIView):
+class UserPermissionsView(PrivateResponseMixin, views.APIView):
     """Get the current user's permissions for the active business."""
 
     def get(self, request):

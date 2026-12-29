@@ -24,6 +24,7 @@ from .serializers import (
     AttendanceCorrectionSerializer, CorrectionQuery, CorrectionDecisionSerializer, CorrectionResultSerializer,
     HolidayQuery,
     HolidaySerializer,
+    OvertimeQuery,
     OvertimeRecordSerializer
 )
 from .services import AttendanceService
@@ -494,10 +495,136 @@ class HolidayViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelVie
         instance.delete()
 
 
-class OvertimeRecordViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+class OvertimeConflict(APIException):
+    status_code = 409
+    default_detail = 'This overtime entry has already been reviewed.'
+
+
+def _compute_overtime_amount(record, business):
+    from calendar import monthrange
+    from decimal import Decimal
+    from apps.payroll.models import EmployeeSalaryStructure
+    from apps.payroll.services import PayrollService
+
+    structure = EmployeeSalaryStructure.objects.filter(
+        business=business, employee_id=record.employee_id, is_current=True,
+    ).only('base_salary').first()
+    if not structure or structure.base_salary <= 0:
+        return None
+    policy = PayrollService.get_company_policy(business)
+    standard = PayrollService.standard_hours(policy)
+    base = structure.base_salary
+    salary_type = record.employee.salary_type or 'MONTHLY'
+    if salary_type == 'HOURLY':
+        hourly_rate = base
+    elif salary_type == 'DAILY':
+        hourly_rate = base / standard
+    elif salary_type == 'WEEKLY':
+        hourly_rate = (base / Decimal('7')) / standard
+    else:
+        days_in_month = Decimal(str(monthrange(record.date.year, record.date.month)[1]))
+        hourly_rate = (base / days_in_month) / standard
+    return (record.hours * hourly_rate * record.rate_multiplier).quantize(Decimal('0.01'))
+
+
+@extend_schema_view(list=extend_schema(parameters=[OvertimeQuery], filters=False))
+class OvertimeRecordViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = OvertimeRecordSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['attendance.view'], 'write': ['attendance.approve']}
-    queryset = OvertimeRecord.objects.all()
-    filterset_fields = ['status']
+    permission_classes = [permissions.IsAuthenticated, IsBusinessMember, HasPermission]
+    permission_map = {
+        'read': ['attendance.view'], 'write': ['attendance.approve'],
+        'approve': ['attendance.approve'], 'reject': ['attendance.approve'],
+    }
+    queryset = OvertimeRecord.objects.select_related('employee').order_by('-date', '-created_at', 'pk')
+
+    def _scoped_employees(self):
+        query = validated_query(self.request, OvertimeQuery)
+        employees, _ = workforce_scope(self.request, self.request.business)
+        if query.get('own'):
+            employees = employees.filter(user=self.request.user)
+        if query.get('employee'):
+            employees = employees.filter(pk=query['employee'])
+        return employees, query
+
+    def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return OvertimeRecord.objects.none()
+        employees, query = self._scoped_employees()
+        rows = OvertimeRecord.objects.filter(
+            business=self.request.business, employee__in=employees,
+        ).select_related('employee').order_by('-date', '-created_at', 'pk')
+        if self.action == 'list' and query.get('status'):
+            rows = rows.filter(status=query['status'])
+        return rows
+
+    def get_serializer(self, *args, **kwargs):
+        serializer = super().get_serializer(*args, **kwargs)
+        if self.action in ('create', 'update', 'partial_update') and not getattr(self, 'swagger_fake_view', False):
+            employees, _ = workforce_scope(self.request, self.request.business)
+            serializer.fields['employee'].queryset = employees
+        return serializer
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        employee = serializer.validated_data['employee']
+        day = serializer.validated_data['date']
+        AttendanceService.ensure_period_open(self.request.business.pk, employee.pk, day)
+        serializer.save(
+            business=self.request.business,
+            status=OvertimeRecord.Status.PENDING,
+            amount=None,
+            approved_by=None,
+            approved_at=None,
+        )
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        record = OvertimeRecord.objects.select_for_update().get(pk=serializer.instance.pk)
+        if record.status != OvertimeRecord.Status.PENDING:
+            raise OvertimeConflict()
+        new_date = serializer.validated_data.get('date', record.date)
+        AttendanceService.ensure_period_open(record.business_id, record.employee_id, record.date)
+        if new_date != record.date:
+            AttendanceService.ensure_period_open(record.business_id, record.employee_id, new_date)
+        serializer.instance = record
+        serializer.save(status=OvertimeRecord.Status.PENDING, amount=None, approved_by=None, approved_at=None)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        record = OvertimeRecord.objects.select_for_update().get(pk=instance.pk)
+        if record.status != OvertimeRecord.Status.PENDING:
+            raise OvertimeConflict()
+        record.delete()
+
+    @transaction.atomic
+    def _decide(self, request, approve):
+        scoped = self.get_object()
+        record = OvertimeRecord.objects.select_for_update().select_related('employee').get(
+            pk=scoped.pk, business=request.business,
+        )
+        if record.status != OvertimeRecord.Status.PENDING:
+            raise OvertimeConflict()
+        if record.employee.user_id and record.employee.user_id == request.user.pk:
+            raise PermissionDenied('Another authorized reviewer must decide your overtime entry.')
+        if approve:
+            AttendanceService.ensure_period_open(request.business.pk, record.employee_id, record.date)
+            record.amount = _compute_overtime_amount(record, request.business)
+            record.status = OvertimeRecord.Status.APPROVED
+        else:
+            record.amount = None
+            record.status = OvertimeRecord.Status.REJECTED
+        record.approved_by = request.user
+        record.approved_at = timezone.now()
+        record.save(update_fields=['status', 'amount', 'approved_by', 'approved_at', 'updated_at'])
+        if approve:
+            AttendanceService.require_recalculation(request.business.pk, record.employee_id, record.date)
+        return Response({'success': True, 'data': self.get_serializer(record).data})
+
+    @action(detail=True, methods=['patch', 'post'])
+    def approve(self, request, pk=None):
+        return self._decide(request, True)
+
+    @action(detail=True, methods=['patch', 'post'])
+    def reject(self, request, pk=None):
+        return self._decide(request, False)
 

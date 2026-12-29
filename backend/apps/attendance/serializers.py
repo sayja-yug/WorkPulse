@@ -179,11 +179,37 @@ class HolidaySerializer(serializers.ModelSerializer):
         return attrs
 
 
+class OvertimeQuery(StaffQuery):
+    status = serializers.ChoiceField(choices=OvertimeRecord.Status.choices, required=False)
+
+
 class OvertimeRecordSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
 
     class Meta:
         model = OvertimeRecord
         fields = '__all__'
-        read_only_fields = ['id', 'business', 'created_at', 'updated_at']
+        read_only_fields = [
+            'id', 'business', 'status', 'amount', 'approved_by', 'approved_at',
+            'created_at', 'updated_at',
+        ]
+
+    def validate_hours(self, value):
+        if value <= 0 or value > 24:
+            raise serializers.ValidationError('Enter overtime hours greater than 0 and up to 24.')
+        return value
+
+    def validate_rate_multiplier(self, value):
+        if value <= 0 or value > 5:
+            raise serializers.ValidationError('Enter a rate multiplier greater than 0 and up to 5.')
+        return value
+
+    def validate_employee(self, value):
+        request = self.context.get('request')
+        business = getattr(request, 'business', None)
+        if business is not None and value.business_id != business.pk:
+            raise serializers.ValidationError('Choose an employee in your company.')
+        if self.instance is not None and value.pk != self.instance.employee_id:
+            raise serializers.ValidationError('An overtime entry cannot be reassigned to another employee.')
+        return value
 

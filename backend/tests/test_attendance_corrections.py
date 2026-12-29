@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 from rest_framework.test import APIClient
+from django.utils.dateparse import parse_datetime
 
 from apps.accounts.models import Permission, Role, User, UserRole
 from apps.attendance.models import AttendanceCorrection, AttendancePunch, AttendanceRecord
@@ -145,6 +146,161 @@ def test_missing_check_in_and_overnight_checkout(team):
     assert client.patch(URL + response.json()['id'] + '/approve/').status_code == 200
     row.refresh_from_db()
     assert row.working_hours == 4 and row.date == DAY
+
+
+def test_correction_timestamps_use_one_company_timezone_and_preserve_instants(team):
+    client, owner, row = team
+    start = START.replace(microsecond=842000)
+    end = (START + timedelta(hours=4)).replace(microsecond=125000)
+    row.check_in = start
+    row.check_out = end
+    row.save(update_fields=['check_in', 'check_out', 'updated_at'])
+
+    response = submit(client, row)
+    assert response.status_code == 201
+    payload = response.json()
+
+    # Original and proposed values for the same instant must render identically.
+    assert payload['original_check_in'] == payload['corrected_check_in']
+    assert payload['original_check_in'].endswith('+05:30')
+    assert payload['original_check_out'].endswith('+05:30')
+    assert payload['corrected_check_out'].endswith('+05:30')
+    assert parse_datetime(payload['original_check_in']).astimezone(timezone.utc) == start
+    assert parse_datetime(payload['original_check_out']).astimezone(timezone.utc) == end
+    assert parse_datetime(payload['corrected_check_out']).astimezone(timezone.utc) == START + timedelta(hours=8.5)
+
+    detail = client.get(URL + payload['id'] + '/').json()
+    listed = client.get(URL, {'status': 'PENDING'}).json()['results'][0]
+    for view in (detail, listed):
+        for key in ('original_check_in', 'original_check_out', 'corrected_check_in', 'corrected_check_out'):
+            assert view[key] == payload[key]
+
+    # Reject and re-submit the exact serialized output to verify full round-trip.
+    client.force_authenticate(owner)
+    rejected = client.patch(URL + payload['id'] + '/reject/').json()['data']
+    assert rejected['original_check_in'] == payload['original_check_in']
+    assert rejected['corrected_check_in'] == payload['corrected_check_in']
+    assert rejected['corrected_check_out'] == payload['corrected_check_out']
+
+    client.force_authenticate(row.employee.user)
+    resubmitted = submit(
+        client, row,
+        corrected_check_in=detail['corrected_check_in'],
+        corrected_check_out=detail['corrected_check_out'],
+    )
+    assert resubmitted.status_code == 201
+    second = resubmitted.json()
+    assert second['corrected_check_in'] == payload['original_check_in']
+    assert second['corrected_check_out'] == payload['corrected_check_out']
+    assert parse_datetime(second['corrected_check_in']).astimezone(timezone.utc) == start
+
+
+@pytest.mark.parametrize(('zone', 'work_day', 'start', 'end', 'in_suffix', 'out_suffix', 'expected_hours'), [
+    # Daytime in UTC, Kolkata, and DST / standard time in New York
+    ('UTC', date(2025, 4, 30),
+     datetime(2025, 4, 30, 9, 30, tzinfo=timezone.utc),
+     datetime(2025, 4, 30, 17, 30, tzinfo=timezone.utc),
+     'Z', 'Z', Decimal('8.00')),
+    ('Asia/Kolkata', date(2025, 4, 30),
+     datetime(2025, 4, 30, 3, 30, tzinfo=timezone.utc),
+     datetime(2025, 4, 30, 11, 30, tzinfo=timezone.utc),
+     '+05:30', '+05:30', Decimal('8.00')),
+    ('America/New_York', date(2025, 4, 30),
+     datetime(2025, 4, 30, 13, 30, tzinfo=timezone.utc),
+     datetime(2025, 4, 30, 21, 30, tzinfo=timezone.utc),
+     '-04:00', '-04:00', Decimal('8.00')),
+    ('America/New_York', date(2025, 1, 15),
+     datetime(2025, 1, 15, 14, 30, tzinfo=timezone.utc),
+     datetime(2025, 1, 15, 22, 30, tzinfo=timezone.utc),
+     '-05:00', '-05:00', Decimal('8.00')),
+    # Overnight shifts across midnight in UTC, Kolkata, and both US DST transitions
+    ('UTC', date(2025, 4, 30),
+     datetime(2025, 4, 30, 22, 0, tzinfo=timezone.utc),
+     datetime(2025, 5, 1, 6, 0, tzinfo=timezone.utc),
+     'Z', 'Z', Decimal('8.00')),
+    ('Asia/Kolkata', date(2025, 4, 30),
+     datetime(2025, 4, 30, 16, 30, tzinfo=timezone.utc),  # 22:00 IST
+     datetime(2025, 5, 1, 0, 30, tzinfo=timezone.utc),    # 06:00 IST
+     '+05:30', '+05:30', Decimal('8.00')),
+    ('America/New_York', date(2025, 3, 8),
+     datetime(2025, 3, 9, 3, 0, tzinfo=timezone.utc),     # 22:00 EST (spring forward)
+     datetime(2025, 3, 9, 10, 0, tzinfo=timezone.utc),    # 06:00 EDT
+     '-05:00', '-04:00', Decimal('7.00')),
+    ('America/New_York', date(2025, 11, 1),
+     datetime(2025, 11, 2, 2, 0, tzinfo=timezone.utc),    # 22:00 EDT (fall back)
+     datetime(2025, 11, 2, 11, 0, tzinfo=timezone.utc),   # 06:00 EST
+     '-04:00', '-05:00', Decimal('9.00')),
+])
+def test_correction_timestamps_round_trip_zones_and_overnight_shifts(
+    team, zone, work_day, start, end, in_suffix, out_suffix, expected_hours,
+):
+    client, owner, row = team
+    row.business.timezone = zone
+    row.business.save(update_fields=['timezone', 'updated_at'])
+    row.date = work_day
+    row.check_in = start
+    row.check_out = start + timedelta(hours=1)
+    row.working_hours = 1
+    row.save(update_fields=['date', 'check_in', 'check_out', 'working_hours', 'updated_at'])
+
+    response = submit(client, row, corrected_check_in=start.isoformat(), corrected_check_out=end.isoformat())
+    assert response.status_code == 201
+    payload = response.json()
+
+    assert payload['original_check_in'] == payload['corrected_check_in']
+    assert payload['original_check_in'].endswith(in_suffix)
+    assert payload['corrected_check_out'].endswith(out_suffix)
+    assert parse_datetime(payload['original_check_in']).astimezone(timezone.utc) == start
+    assert parse_datetime(payload['corrected_check_in']).astimezone(timezone.utc) == start
+    assert parse_datetime(payload['original_check_out']).astimezone(timezone.utc) == start + timedelta(hours=1)
+    assert parse_datetime(payload['corrected_check_out']).astimezone(timezone.utc) == end
+
+    # Round-trip the API output strings on a second submission after rejecting.
+    client.force_authenticate(owner)
+    assert client.patch(URL + payload['id'] + '/reject/').status_code == 200
+    client.force_authenticate(row.employee.user)
+    retried = submit(
+        client, row,
+        corrected_check_in=payload['corrected_check_in'],
+        corrected_check_out=payload['corrected_check_out'],
+    )
+    assert retried.status_code == 201
+    second = retried.json()
+    assert second['corrected_check_in'] == payload['original_check_in']
+    assert second['corrected_check_out'] == payload['corrected_check_out']
+
+    client.force_authenticate(owner)
+    approved = client.patch(URL + second['id'] + '/approve/')
+    assert approved.status_code == 200
+    data = approved.json()['data']
+    assert data['original_check_in'] == payload['original_check_in']
+    assert data['corrected_check_out'] == payload['corrected_check_out']
+    row.refresh_from_db()
+    assert row.check_in == start and row.check_out == end
+    assert row.working_hours == expected_hours
+
+
+def test_correction_timestamps_distinguish_dst_fallback_ambiguous_hour(team):
+    client, _, row = team
+    row.business.timezone = 'America/New_York'
+    row.business.save(update_fields=['timezone', 'updated_at'])
+    first_0130 = datetime(2025, 11, 2, 5, 30, tzinfo=timezone.utc)   # 01:30 EDT (-04:00)
+    second_0130 = datetime(2025, 11, 2, 6, 30, tzinfo=timezone.utc)  # 01:30 EST (-05:00)
+    row.date = date(2025, 11, 2)
+    row.check_in = first_0130
+    row.check_out = second_0130
+    row.working_hours = 1
+    row.save(update_fields=['date', 'check_in', 'check_out', 'working_hours', 'updated_at'])
+
+    response = submit(client, row, corrected_status='HALF_DAY',
+                      corrected_check_in=first_0130.isoformat(),
+                      corrected_check_out=second_0130.isoformat())
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload['original_check_in'] == '2025-11-02T01:30:00-04:00'
+    assert payload['original_check_out'] == '2025-11-02T01:30:00-05:00'
+    assert payload['corrected_check_in'] == payload['original_check_in']
+    assert payload['corrected_check_out'] == payload['original_check_out']
 
 
 def test_scope_filters_and_privacy(team):

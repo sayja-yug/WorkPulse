@@ -115,8 +115,18 @@ class AttendanceCorrectionSerializer(serializers.ModelSerializer):
         fields = super().get_fields()
         business = getattr(self.context.get('request'), 'business', None)
         if business:
-            for key in ('corrected_check_in', 'corrected_check_out'):
+            # Keep the original snapshot and the proposed values in the same
+            # company timezone. Previously only corrected fields used the
+            # business timezone while the read-only originals used the global
+            # UTC default, so one instant could be rendered as two different
+            # local times and fail a read/write round trip.
+            for key in ('original_check_in', 'original_check_out',
+                        'corrected_check_in', 'corrected_check_out'):
                 fields[key].timezone = business_zone(business)
+                # The project-wide format ends in ``Z`` and would relabel a
+                # Kolkata or daylight-saving value as UTC. Corrections need
+                # an explicit offset so clients can round-trip the instant.
+                fields[key].format = 'iso-8601'
         return fields
 
     def create(self, validated_data):

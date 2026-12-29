@@ -1,0 +1,113 @@
+# WorkPulse backend roadmap
+
+**46 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, task 2.10 complete and 14 open tasks. Phase 3 has not started.
+
+This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
+
+| Phase | Open | State | Completion evidence |
+| --- | ---: | --- | --- |
+| 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
+| 2. API and business rules | 14 | Open | Tasks 2.11–2.24 plus the full regression suite |
+| 3. Database performance | 6 | On hold | Local PostgreSQL measurements and query budgets |
+| 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
+| 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
+| 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
+| 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
+| 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
+| **Total** | **46** | | **14 in Phase 2 and 32 in Phases 3–8** |
+
+## How to use the plan
+
+Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
+
+Start at **2.11**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+
+Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
+
+## Phase 1 — Baseline and local safety
+
+No work remains in the original Phase 1 scope. Reuse its benchmark and isolated settings. PostgreSQL load and network latency remain to be measured in Phases 3 and 7.
+
+## Phase 2 — API and business rules
+
+[Steps 1–9](PHASE_2_API.md) are delivered. The closing audit adds the following work. The first group addresses incorrect times, pay and access boundaries.
+
+### Time, attendance and approvals
+
+- [x] **2.10** Fix correction timestamps on API output. The original and proposed times for the same instant round-trip unchanged in UTC, Kolkata and a daylight-saving timezone, including overnight shifts. Evidence: `tests/test_attendance_corrections.py` 29/29 passing (UTC, Kolkata, EST/EDT, DST spring-forward/fall-back overnight shifts, ambiguous fall-back hour, microsecond round-trip), `node --test src/api/corrections.test.js` 3/3 passing, Django check & migration check clean.
+- [ ] **2.11** Aggregate multiple work intervals and breaks on a single attendance date. Two completed sessions, a break, an open session and a repeated punch produce consistent hours in history, payroll and reports without double counting.
+- [ ] **2.12** Protect closed periods across ordinary edits, manual marks, punches, deletes and leave changes. Every relevant route blocks changes to finalized employee periods, and a material change after calculation requires a fresh review before approval.
+- [ ] **2.13** Scope holidays to the permitted company and branches. Company holidays remain visible to authorized staff, restricted users cannot change other branches or company-wide dates, and duplicate names and invalid filters return field errors.
+- [ ] **2.14** Scope overtime entries and review actions. Staff and managers see only authorized rows, review metadata comes from the server, and a repeated decision cannot change pay twice.
+
+### Finance integrity
+
+- [ ] **2.15** Separate expense submission from approval. A submitter cannot set the approval state, and duplicate decisions or ordinary edits cannot change an approved amount in reports.
+- [ ] **2.16** Protect cashbook balances on changes and retries. A documented edit or reversal policy preserves the ledger, stored balances and report totals for backdated and repeated entries.
+- [ ] **2.17** Use salary structures effective for the pay period. A rate change across two months leaves earlier earnings intact, multiple effective rates follow an agreed rule and missing pay configuration is surfaced instead of silently assigning a salary.
+- [ ] **2.18** Make deduction and rounding rules explicit. Owner-approved example calculations match previews, payroll items, payslips and reports for hourly and fixed pay, with effective dates and no retroactive change to issued slips.
+- [ ] **2.19** Connect loan repayments to payroll. A scheduled installment, final partial installment, repeat calculation and failed approval reconcile the outstanding balance exactly once, separately from advances.
+- [ ] **2.20** Enforce one payment lifecycle for all salary payment routes. A direct create, edit, delete, retry or disbursement cannot bypass run approval, duplicate settlement or leave payroll and cashbook out of balance.
+
+### Account and API completion
+
+- [ ] **2.21** Complete password recovery using local mail capture. A valid single-use link changes the password, invalid or reused links fail, and requesting a reset does not reveal account existence.
+- [ ] **2.22** Complete invitation delivery and acceptance using local mail capture. A permitted invitation is delivered once, expires correctly, and rechecks the inviter's grants before joining the intended company and branch.
+- [ ] **2.23** Finish pagination and error states on the employee profile. Shifts, leave, payslips, advances and employment history show all available pages for the selected employee, with no stale results after a switch.
+- [ ] **2.24** Complete full API contract coverage. Schema generation and validation finish without unresolved generator errors, warnings are fixed or explicitly explained, and tests verify the actual response forms used by web, mobile and legacy clients.
+
+**Phase 3 entry gate.** Complete 2.10–2.24, rerun the isolated backend and frontend checks, record the results and review the remaining risks with the owner. Record the go-ahead before starting database work.
+
+## Phase 3 — Database performance
+
+- [ ] **3.01** Establish a disposable PostgreSQL test environment. Migration, reset and isolation checks work without deployment credentials or a remote database.
+- [ ] **3.02** Record a representative PostgreSQL baseline. Capture dataset size, query count, execution plans and latency for dashboard, directory, attendance, finance, payroll and history.
+- [ ] **3.03** Remove per-employee work from approval and disbursement. Compare 1, 100 and 500 staff and verify batched payslip and notification queries preserve amounts, uniqueness and rollback.
+- [ ] **3.04** Bound growing history and reporting reads. Long employee histories, monthly statements and exports preserve totals while rows fetched, response size and memory stay within recorded budgets.
+- [ ] **3.05** Evaluate indexes using measured plans. Retain only demonstrated improvements with reversible migrations and write-cost checks, or document why current indexes suffice.
+- [ ] **3.06** Size connections and set regression limits. Document the worker and connection budget, timeouts and safe pool settings, then enforce query limits for the measured routes.
+
+## Phase 4 — Caching
+
+- [ ] **4.01** Classify reads using the Phase 3 results. List safe candidates, freshness limits and exclusions for payroll, bank data, credentials and other sensitive reads.
+- [ ] **4.02** Verify shared Redis behavior locally. Two application processes reuse authorized lookup results without sharing company, branch, role or user-specific data across access boundaries.
+- [ ] **4.03** Invalidate on committed changes. Membership, role, branch, shift and settings updates refresh the correct browser and server entries while rolled-back writes retain valid results.
+- [ ] **4.04** Test expiry and failure recovery. Concurrent misses, outages and reconnection produce bounded database work, correct fallbacks and measurable cache hit and miss rates.
+
+## Phase 5 — Background work
+
+- [ ] **5.01** Verify a local worker and scheduler. Jobs start after commit, failed transactions enqueue nothing, and the worker and queue expose health and backlog.
+- [ ] **5.02** Make delivery retry-safe. Reset mail, invitations and notifications from Phase 2 reach the right recipient once under retries, with failures observable and sensitive tokens excluded from logs.
+- [ ] **5.03** Schedule agreed leave and roster maintenance. Accrual, year rollover and recurring assignments respect company dates and policy limits, and a rerun creates no duplicate entries.
+- [ ] **5.04** Handle slow exports and payslip generation. Demonstrate private, expiring output and retry safety for large jobs or show that existing streaming and printable slips already meet the measured budget.
+- [ ] **5.05** Evaluate background payroll calculation. Demonstrate one calculation per run with visible progress and recovery, or retain synchronous calculation with measured evidence that it meets the target.
+
+## Phase 6 — Security and reliability
+
+- [ ] **6.01** Complete the role and tenant test matrix. Owner, HR, accountant, branch, team, employee and platform scenarios verify allowed and denied API operations including exports and private files.
+- [ ] **6.02** Enforce safe configuration and secret handling. Local production-like startup rejects missing keys and unrestricted hosts or origins, and the credential inventory identifies any provider rotation needed before release.
+- [ ] **6.03** Verify authentication controls across processes. Login, reset, invitation and refresh limits, revocation and logout behavior remain consistent across tabs and workers.
+- [ ] **6.04** Protect documents, GPS and selfie evidence. Upload validation, retention, scoped access and expired downloads are tested and the supported web and mobile capture flows have explicit acceptance results.
+- [ ] **6.05** Complete the audit trail. Important writes and reviews show actor, company, target and outcome, sensitive values are masked, and audit failures are observable.
+- [ ] **6.06** Guard destructive and setup commands. Demo, reset and cleanup commands refuse unsafe environments before writes, and deployment scripts remain free of demo-data creation.
+
+## Phase 7 — Scale and end-to-end testing
+
+Use the targets from [SRS performance requirements](SRS.md#4-non-functional-requirements) and document the machine, concurrency, data size and repeat count for each run.
+
+- [ ] **7.01** Exercise PostgreSQL concurrency. Simultaneous corrections, leave requests, advances, salary approvals and cash writes preserve locks, balances and single decisions under rollback and retries.
+- [ ] **7.02** Measure normal-load read performance. Publish results for the declared read routes against the SRS target of 95% of read API endpoints responding in under 150 ms, with cold and warm results separate.
+- [ ] **7.03** Measure the 500-employee payroll target. Calculation finishes within 10 seconds with correct totals, with approval and payment timings reported separately.
+- [ ] **7.04** Check browser performance and layouts. The agreed desktop and mobile browser profiles achieve first contentful paint under 1.2 seconds, with navigation and permission-specific dashboards checked.
+- [ ] **7.05** Run end-to-end journeys against local services. Cover sign-in, company switch, employee setup, attendance, correction, leave, pay, reports and cashbook across the supported roles and client contracts.
+- [ ] **7.06** Make the regression run repeatable. One documented run checks API contracts, backend tests, frontend types, tests and build, tracks the warning baseline and fails on unexplained regressions.
+
+## Phase 8 — Release and monitoring
+
+- [ ] **8.01** Rehearse release packaging locally. Clean container builds, static assets, dependency versions and startup checks work from a clean checkout without seeding data.
+- [ ] **8.02** Rehearse backup, migration and rollback locally. Restore a disposable backup, verify data and balances, and record recovery time, rollback steps and release stop conditions.
+- [ ] **8.03** Prepare operational monitoring. Demonstrate request timing, errors, slow queries, worker backlog, cache failures and alert routing with local simulations and a response guide.
+- [ ] **8.04** Validate an authorized staging release. Confirm effective configuration, secret rotation where needed, cross-origin login, service readiness and representative workflows on an isolated staging deployment.
+- [ ] **8.05** Perform an owner-approved production release. Verify the exact GitHub revision, Render and Vercel rollout, read-only health and performance checks, rollback readiness and post-release observation without adding production test data.
+
+**Finish condition.** All 47 baseline items have closure evidence or an explicitly recorded scope decision. The release report identifies the deployed revision and any accepted residual risks.

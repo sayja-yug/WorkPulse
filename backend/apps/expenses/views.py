@@ -16,11 +16,12 @@ from .finance import company_grants, ledger_entries, month_range, monthly_financ
 from .schema import LEDGER, responses
 from .models import ExpenseCategory, Expense, CashTransaction
 from .serializers import (
+    CashReversalSerializer,
     ExpenseCategorySerializer,
     ExpenseSerializer,
     CashTransactionSerializer
 )
-from .services import CashbookService
+from .services import CashbookConflict, CashbookService
 
 
 class ExpenseCategoryViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
@@ -99,15 +100,48 @@ class ExpenseViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelVie
         return self._decide(request, False)
 
 
-class CashTransactionViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+class CashTransactionViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = CashTransactionSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['expense.view'], 'write': ['expense.create'], 'approve': ['expense.approve']}
+    permission_map = {
+        'read': ['expense.view'], 'write': ['expense.create'],
+        'approve': ['expense.approve'], 'reverse': ['expense.approve'],
+    }
     queryset = CashTransaction.objects.select_related('category', 'created_by').all()
     filterset_fields = ['type', 'category', 'date']
 
     def perform_create(self, serializer):
         serializer.save(business=self.request.business, created_by=self.request.user)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        tx = CashTransaction.objects.select_for_update().get(pk=serializer.instance.pk, business=self.request.business)
+        for field in ('type', 'amount', 'date', 'reference'):
+            if field in serializer.validated_data and serializer.validated_data[field] != getattr(tx, field):
+                raise CashbookConflict(
+                    'To change amount, type, date or reference, reverse this entry and record a new transaction.'
+                )
+        serializer.instance = tx
+        serializer.save()
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        raise CashbookConflict('Cashbook entries cannot be deleted. Use the reverse action to preserve the ledger.')
+
+    @extend_schema(request=CashReversalSerializer)
+    @action(detail=True, methods=['post'])
+    def reverse(self, request, pk=None):
+        form = CashReversalSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        tx = self.get_object()
+        reversal = CashbookService.reverse_transaction(
+            tx,
+            user=request.user,
+            reason=form.validated_data['reason'],
+            reversal_date=form.validated_data.get('date'),
+        )
+        return Response({'success': True, 'data': CashTransactionSerializer(reversal).data},
+                        status=status.HTTP_201_CREATED)
 
 
 class CashbookBalanceView(views.APIView):

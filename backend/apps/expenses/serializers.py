@@ -56,10 +56,21 @@ class ExpenseSerializer(PositiveAmountSerializer):
         read_only_fields = ['id', 'business', 'status', 'created_by', 'approved_by', 'created_at', 'updated_at']
 
 
+class CashReversalSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=500, default='')
+    date = serializers.DateField(required=False)
+
+
 class CashTransactionSerializer(PositiveAmountSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.full_name', read_only=True)
     category = CashCategoryField(required=False, allow_null=True)
+
+    def validate_reference(self, value):
+        ref = (value or '').strip()
+        if ref.startswith(CashbookService.REVERSAL_PREFIX):
+            raise serializers.ValidationError('The REV: prefix is reserved for system reversals.')
+        return ref
 
     def create(self, validated_data):
         return CashbookService.record_transaction(tx_type=validated_data.pop('type'), **validated_data)

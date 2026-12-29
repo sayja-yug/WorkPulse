@@ -105,16 +105,32 @@ class AttendanceViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.Model
         return super().get_queryset().filter(employee__in=employees).order_by('-date', '-check_in', 'pk')
 
     @transaction.atomic
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        employee = data['employee']
+        day = data['date']
+        AttendanceService.ensure_period_open(self.request.business.pk, employee.pk, day)
+        record = serializer.save(business=self.request.business, marked_by=self.request.user)
+        AttendanceService.require_recalculation(record.business_id, record.employee_id, record.date)
+
+    @transaction.atomic
     def perform_update(self, serializer):
         record = AttendanceRecord.objects.select_for_update().get(pk=serializer.instance.pk)
         AttendanceService.ensure_editable(record)
         changes = serializer.validated_data
-        moving = (('employee' in changes and changes['employee'].pk != record.employee_id)
-                  or changes.get('date', record.date) != record.date)
+        new_employee = changes.get('employee', record.employee)
+        new_date = changes.get('date', record.date)
+        moving = (new_employee.pk != record.employee_id or new_date != record.date)
         if moving and record.corrections.exists():
             raise ValidationError({'attendance': 'An attendance record with corrections cannot be reassigned.'})
+        if moving:
+            AttendanceService.ensure_period_open(record.business_id, new_employee.pk, new_date)
+        old_employee_id, old_date = record.employee_id, record.date
         serializer.instance = record
-        serializer.save(marked_by=self.request.user)
+        saved = serializer.save(marked_by=self.request.user)
+        AttendanceService.require_recalculation(saved.business_id, old_employee_id, old_date)
+        if moving:
+            AttendanceService.require_recalculation(saved.business_id, saved.employee_id, saved.date)
 
     @extend_schema(parameters=[AttendanceQuery], responses=responses(page(obj(
         date=DAY, **fields('string', 'id employee_name source location_status'),
@@ -165,6 +181,7 @@ class AttendanceViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.Model
         AttendanceService.ensure_editable(record)
         if record.corrections.exists():
             raise ValidationError({'attendance': 'Deleting this attendance would remove its correction history.'})
+        AttendanceService.require_recalculation(record.business_id, record.employee_id, record.date)
         record.delete()
 
     def _selected_employee(self, request, employee_id):

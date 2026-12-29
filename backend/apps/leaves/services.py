@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.attendance.models import AttendanceRecord
+from apps.attendance.services import AttendanceService
 from apps.employees.models import Employee
 from .models import LeaveBalance, LeaveRequest, LeaveApproval, LeaveTransaction
 
@@ -38,6 +39,10 @@ class LeaveService:
     @transaction.atomic
     def apply_leave(cls, employee, leave_type, start_date, end_date, reason, is_half_day=False, emergency_contact=''):
         days = cls._validate(employee, leave_type, start_date, end_date, is_half_day)
+        AttendanceService.ensure_period_range_open(
+            employee.business_id, employee.pk, start_date, end_date,
+            field='start_date', message='Approved payroll covers part of this leave period.',
+        )
         return LeaveRequest.objects.create(
             business=employee.business, employee=employee, leave_type=leave_type,
             start_date=start_date, end_date=end_date, days=days, is_half_day=is_half_day,
@@ -101,12 +106,17 @@ class LeaveService:
                              req.is_half_day, approving=True)
         if days != req.days or req.employee.business_id != req.business_id:
             raise ValidationError('The request details have changed. Review the request before approval.')
+        AttendanceService.ensure_period_range_open(
+            req.business_id, req.employee_id, req.start_date, req.end_date,
+            field='start_date', message='Approved payroll covers part of this leave period.',
+        )
         cls._sync_attendance(req)
         cls._charge_years(req)
         req.status = LeaveRequest.Status.APPROVED
         req.save(update_fields=['status', 'updated_at'])
         LeaveApproval.objects.create(request=req, approver=approver, action=LeaveApproval.Action.APPROVED,
                                      comments=comments)
+        AttendanceService.require_recalculation(req.business_id, req.employee_id, req.start_date, req.end_date)
         return req
 
     @classmethod

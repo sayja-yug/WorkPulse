@@ -1,26 +1,26 @@
 # WorkPulse backend roadmap
 
-**45 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, tasks 2.10–2.11 complete and 13 open tasks. Phase 3 has not started.
+**44 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, tasks 2.10–2.12 complete and 12 open tasks. Phase 3 has not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
 | Phase | Open | State | Completion evidence |
 | --- | ---: | --- | --- |
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
-| 2. API and business rules | 13 | Open | Tasks 2.12–2.24 plus the full regression suite |
+| 2. API and business rules | 12 | Open | Tasks 2.13–2.24 plus the full regression suite |
 | 3. Database performance | 6 | On hold | Local PostgreSQL measurements and query budgets |
 | 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **45** | | **13 in Phase 2 and 32 in Phases 3–8** |
+| **Total** | **44** | | **12 in Phase 2 and 32 in Phases 3–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **2.12**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **2.13**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -36,7 +36,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 
 - [x] **2.10** Fix correction timestamps on API output. The original and proposed times for the same instant round-trip unchanged in UTC, Kolkata and a daylight-saving timezone, including overnight shifts. Evidence: `tests/test_attendance_corrections.py` 29/29 passing (UTC, Kolkata, EST/EDT, DST spring-forward/fall-back overnight shifts, ambiguous fall-back hour, microsecond round-trip), `node --test src/api/corrections.test.js` 3/3 passing, Django check & migration check clean.
 - [x] **2.11** Aggregate multiple work intervals and breaks on a single attendance date. Two completed sessions, a break, an open session and a repeated punch produce consistent hours in history, payroll and reports without double counting. Evidence: `AttendanceService.calculate_punch_hours` / `record_hours` shared across `services.py`, `history.py`, `payroll/services.py` and `reports/personal.py`; 102/102 tests passing across `test_attendance.py`, `test_mobile_attendance.py`, `test_workforce_api.py`, `test_attendance_corrections.py`, `test_personal_overview.py`, `test_dashboard_reports.py` and `test_step5.py`; Django check & migration check clean.
-- [ ] **2.12** Protect closed periods across ordinary edits, manual marks, punches, deletes and leave changes. Every relevant route blocks changes to finalized employee periods, and a material change after calculation requires a fresh review before approval.
+- [x] **2.12** Protect closed periods across ordinary edits, manual marks, punches, deletes and leave changes. Every relevant route blocks changes to finalized employee periods, and a material change after calculation requires a fresh review before approval. Evidence: `AttendanceService.ensure_period_range_open` / `ensure_period_open` / `require_recalculation` enforced across `attendance/services.py`, `attendance/views.py`, `attendance/corrections.py`, `leaves/services.py` and `payroll/services.py`; 94/94 tests passing across `test_closed_periods.py`, `test_attendance_corrections.py`, `test_step3.py`, `test_workforce_api.py` and `test_attendance.py`; Django check & migration check clean.
 - [ ] **2.13** Scope holidays to the permitted company and branches. Company holidays remain visible to authorized staff, restricted users cannot change other branches or company-wide dates, and duplicate names and invalid filters return field errors.
 - [ ] **2.14** Scope overtime entries and review actions. Staff and managers see only authorized rows, review metadata comes from the server, and a repeated decision cannot change pay twice.
 

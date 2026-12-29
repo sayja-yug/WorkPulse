@@ -7,7 +7,6 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
-from apps.payroll.models import PayrollRun
 from apps.payroll.services import PayrollService
 from .models import AttendanceCorrection, AttendanceRecord
 from .scope import business_zone
@@ -31,14 +30,6 @@ def check_editable(row):
     AttendanceService.ensure_editable(row)
     if row.status in AttendanceService.FULL_DAY_LEAVE:
         raise ValidationError({'attendance': 'Review full-day leave through Leave Management.'})
-    # Payroll calculation and approval lock the run first. Wait for any in-flight
-    # calculation before checking whether the employee belongs to a finalized run.
-    runs = PayrollRun.objects.select_for_update().filter(
-        business_id=row.business_id, period_start__lte=row.date, period_end__gte=row.date,
-    ).order_by('pk')
-    finalized = [run.pk for run in runs.only('status') if run.status in ('APPROVED', 'LOCKED')]
-    if finalized and row.employee.payroll_items.filter(payroll_run_id__in=finalized).exists():
-        raise ValidationError({'attendance': 'Approved payroll covers this attendance date.'})
 
 
 def proposed_hours(row, status, start, end, business):
@@ -106,6 +97,7 @@ def review_correction(correction, reviewer, business, approve, notes):
             hours, row.status, PayrollService.standard_hours(policy), policy['enable_overtime'],
         )
         row.save(update_fields=['status', 'check_in', 'check_out', 'working_hours', 'overtime_hours', 'updated_at'])
+        AttendanceService.require_recalculation(business.pk, row.employee_id, row.date)
     current.status = AttendanceCorrection.Status.APPROVED if approve else AttendanceCorrection.Status.REJECTED
     current.reviewed_by = reviewer
     current.reviewed_at = timezone.now()

@@ -129,16 +129,54 @@ class AttendanceService:
         if record.status in cls.FULL_DAY_LEAVE:
             raise ValidationError({'date': ['Review full-day leave before recording a punch.']})
 
+    @classmethod
+    def ensure_period_range_open(cls, business_id, employee_id, start_date, end_date, *, field='date',
+                                 message='Approved payroll covers this attendance date.'):
+        """Lock overlapping payroll runs and block changes to finalized employee periods."""
+        from apps.payroll.models import PayrollRun
+
+        runs = PayrollRun.objects.select_for_update().filter(
+            business_id=business_id,
+            period_start__lte=end_date,
+            period_end__gte=start_date,
+        ).order_by('pk')
+        finalized = [run.pk for run in runs.only('status') if run.status in ('APPROVED', 'LOCKED')]
+        if finalized and PayrollRun.objects.filter(
+            pk__in=finalized, items__employee_id=employee_id,
+        ).exists():
+            raise ValidationError({field: [message]})
+
+    @classmethod
+    def ensure_period_open(cls, business_id, employee_id, day, *, field='date',
+                           message='Approved payroll covers this attendance date.'):
+        cls.ensure_period_range_open(business_id, employee_id, day, day, field=field, message=message)
+
     @staticmethod
-    def ensure_editable(record):
+    def require_recalculation(business_id, employee_id, start_date, end_date=None):
+        """Move any reviewed (not yet finalized) payroll run back to DRAFT after a material change."""
+        from apps.payroll.models import PayrollRun
+
+        end_date = end_date or start_date
+        PayrollRun.objects.filter(
+            business_id=business_id,
+            status=PayrollRun.Status.REVIEW,
+            period_start__lte=end_date,
+            period_end__gte=start_date,
+            items__employee_id=employee_id,
+        ).update(status=PayrollRun.Status.DRAFT, updated_at=timezone.now())
+
+    @classmethod
+    def ensure_editable(cls, record):
         if record.is_locked:
             raise ValidationError({'date': ['Attendance is locked for this day.']})
+        cls.ensure_period_open(record.business_id, record.employee_id, record.date)
 
     @classmethod
     @transaction.atomic
     def mark_manual(cls, employee, user, day, status, notes=None):
         if employee.deactivated_on and day >= employee.deactivated_on:
             raise ValidationError({'date': ['This employee has been deactivated.']})
+        cls.ensure_period_open(employee.business_id, employee.pk, day)
         record, _ = AttendanceRecord.objects.select_for_update().get_or_create(
             employee=employee, business=employee.business, date=day,
         )
@@ -149,6 +187,7 @@ class AttendanceService:
         if notes is not None:
             record.notes = notes
         record.save(update_fields=['status', 'source', 'marked_by', 'notes', 'updated_at'])
+        cls.require_recalculation(employee.business_id, employee.pk, day)
         return record
 
     @staticmethod
@@ -196,6 +235,7 @@ class AttendanceService:
             is_valid, notes = cls.validate_geofence(latitude, longitude, employee.branch)
 
         # Retrieve or create today's record
+        cls.ensure_period_open(business.pk, employee.pk, today)
         record, created = AttendanceRecord.objects.select_for_update().get_or_create(
             employee=employee,
             date=today,
@@ -227,6 +267,7 @@ class AttendanceService:
             selfie=selfie, ip_address=ip_address, device_info=device_info,
             is_valid=is_valid, validation_notes=notes,
         )
+        cls.require_recalculation(business.pk, employee.pk, record.date)
         return record
 
     @classmethod
@@ -267,6 +308,7 @@ class AttendanceService:
         )
         record.working_hours = cls._recalculate_record_hours(record)
         record.save(update_fields=['working_hours', 'updated_at'])
+        cls.require_recalculation(business.pk, employee.pk, record.date)
         return record
 
     @classmethod
@@ -324,6 +366,7 @@ class AttendanceService:
             record = AttendanceRecord.objects.select_for_update().filter(employee=employee, date=yesterday, check_in__isnull=False, check_out__isnull=True).first()
 
         if not record:
+            cls.ensure_period_open(business.pk, employee.pk, today)
             record = AttendanceRecord.objects.create(
                 employee=employee,
                 business=business,
@@ -360,6 +403,7 @@ class AttendanceService:
         if record.check_in:
             record.working_hours = cls._recalculate_record_hours(record, record.check_in, ts)
         record.save(update_fields=['check_out', 'working_hours', 'updated_at'])
+        cls.require_recalculation(business.pk, employee.pk, record.date)
 
         return record
 

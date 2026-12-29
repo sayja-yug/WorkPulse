@@ -477,13 +477,26 @@ class PayrollService:
     @transaction.atomic
     def approve_and_lock(cls, payroll_run, approved_by):
         # The API holds the payroll row lock while checking the latest calculation.
-        if AttendanceCorrection.objects.filter(
+        item_employees = payroll_run.items.values('employee_id')
+        if (AttendanceCorrection.objects.filter(
             attendance__business_id=payroll_run.business_id,
             attendance__date__range=(payroll_run.period_start, payroll_run.period_end),
-            attendance__employee_id__in=payroll_run.items.values('employee_id'),
+            attendance__employee_id__in=item_employees,
             status=AttendanceCorrection.Status.APPROVED, reviewed_at__gt=payroll_run.updated_at,
-        ).exists():
-            raise ValidationError({'attendance': ['Attendance was corrected. Recalculate payroll before approval.']})
+        ).exists() or AttendanceRecord.objects.filter(
+            business_id=payroll_run.business_id,
+            date__range=(payroll_run.period_start, payroll_run.period_end),
+            employee_id__in=item_employees,
+            updated_at__gt=payroll_run.updated_at,
+        ).exists() or LeaveRequest.objects.filter(
+            business_id=payroll_run.business_id,
+            employee_id__in=item_employees,
+            status=LeaveRequest.Status.APPROVED,
+            start_date__lte=payroll_run.period_end,
+            end_date__gte=payroll_run.period_start,
+            updated_at__gt=payroll_run.updated_at,
+        ).exists()):
+            raise ValidationError({'attendance': ['Attendance or leave changed. Recalculate payroll before approval.']})
         payroll_run.status = PayrollRun.Status.APPROVED
         payroll_run.approved_by = approved_by
         payroll_run.locked_at = timezone.now()

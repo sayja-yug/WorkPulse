@@ -53,7 +53,7 @@ class ExpenseSerializer(PositiveAmountSerializer):
     class Meta:
         model = Expense
         fields = '__all__'
-        read_only_fields = ['id', 'business', 'created_by', 'approved_by', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'business', 'status', 'created_by', 'approved_by', 'created_at', 'updated_at']
 
 
 class CashTransactionSerializer(PositiveAmountSerializer):

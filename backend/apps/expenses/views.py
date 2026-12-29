@@ -1,12 +1,13 @@
 from collections.abc import Mapping
 
+from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status, views, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 
-from common.mixins import TenantViewSetMixin
+from common.mixins import PrivateResponseMixin, TenantViewSetMixin
 from common.pagination import StandardResultsSetPagination
 from common.permissions import HasPermission
 from common.query import LedgerQuery, validated_query
@@ -30,10 +31,18 @@ class ExpenseCategoryViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     filterset_fields = ['type', 'is_active']
 
 
-class ExpenseViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+class ExpenseConflict(APIException):
+    status_code = 409
+    default_detail = 'This expense has already been reviewed.'
+
+
+class ExpenseViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = ExpenseSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['expense.view'], 'write': ['expense.create'], 'approve': ['expense.approve']}
+    permission_map = {
+        'read': ['expense.view'], 'write': ['expense.create'],
+        'approve': ['expense.approve'], 'reject': ['expense.approve'],
+    }
     queryset = Expense.objects.select_related('category', 'created_by').all()
     filterset_fields = ['category', 'status', 'payment_mode', 'date']
 
@@ -48,15 +57,46 @@ class ExpenseViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
-        serializer.save(business=self.request.business, created_by=self.request.user)
+        extra = {'business': self.request.business, 'created_by': self.request.user}
+        if isinstance(serializer, ExpenseSerializer):
+            extra.update(status=Expense.Status.PENDING, approved_by=None)
+        serializer.save(**extra)
 
-    @action(detail=True, methods=['patch'])
-    def approve(self, request, pk=None):
-        expense = self.get_object()
-        expense.status = Expense.Status.APPROVED
+    @transaction.atomic
+    def perform_update(self, serializer):
+        expense = Expense.objects.select_for_update().get(pk=serializer.instance.pk, business=self.request.business)
+        if expense.status != Expense.Status.PENDING:
+            raise ExpenseConflict()
+        serializer.instance = expense
+        serializer.save(status=Expense.Status.PENDING, approved_by=None)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        expense = Expense.objects.select_for_update().get(pk=instance.pk, business=self.request.business)
+        if expense.status != Expense.Status.PENDING:
+            raise ExpenseConflict()
+        expense.delete()
+
+    @transaction.atomic
+    def _decide(self, request, approve):
+        scoped = self.get_object()
+        expense = Expense.objects.select_for_update().get(pk=scoped.pk, business=request.business)
+        if expense.status != Expense.Status.PENDING:
+            raise ExpenseConflict()
+        if expense.created_by_id == request.user.pk:
+            raise PermissionDenied('Another authorized reviewer must decide your expense.')
+        expense.status = Expense.Status.APPROVED if approve else Expense.Status.REJECTED
         expense.approved_by = request.user
         expense.save(update_fields=['status', 'approved_by', 'updated_at'])
         return Response({'success': True, 'data': ExpenseSerializer(expense).data})
+
+    @action(detail=True, methods=['patch'])
+    def approve(self, request, pk=None):
+        return self._decide(request, True)
+
+    @action(detail=True, methods=['patch'])
+    def reject(self, request, pk=None):
+        return self._decide(request, False)
 
 
 class CashTransactionViewSet(TenantViewSetMixin, viewsets.ModelViewSet):

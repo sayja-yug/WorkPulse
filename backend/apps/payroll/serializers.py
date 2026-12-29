@@ -82,6 +82,18 @@ class EmployeeSalaryStructureSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'business', 'created_by', 'created_at', 'updated_at']
 
+    def validate_base_salary(self, value):
+        if value <= 0:
+            raise serializers.ValidationError('Enter a positive salary amount.')
+        return value
+
+    def validate(self, attrs):
+        start = attrs.get('effective_from', getattr(self.instance, 'effective_from', None))
+        end = attrs.get('effective_to', getattr(self.instance, 'effective_to', None))
+        if start and end and end < start:
+            raise serializers.ValidationError({'effective_to': ['The end date must be on or after the start date.']})
+        return attrs
+
 
 class PayrollItemComponentSerializer(serializers.ModelSerializer):
     class Meta:

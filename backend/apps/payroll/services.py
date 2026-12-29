@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch, Subquery
+from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from apps.attendance.scope import business_zone
@@ -185,6 +185,29 @@ class PayrollService:
         run_hash = str(payroll_run.id).replace('-', '')[:4].upper()
         return f'PS-{year_month}-{index:04d}-{run_hash}'
 
+    @staticmethod
+    def effective_rate_subquery(business, period_start, period_end):
+        """Latest salary structure effective within the period, ignoring is_current drift."""
+        return EmployeeSalaryStructure.objects.filter(
+            business=business,
+            employee_id=OuterRef('pk'),
+            effective_from__lte=period_end,
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=period_start),
+        ).order_by('-effective_from', '-created_at', '-pk').values('base_salary')[:1]
+
+    @staticmethod
+    def effective_structure(business, employee_id, period_start, period_end=None):
+        """Return the latest salary structure effective for the given date or period."""
+        period_end = period_end or period_start
+        return EmployeeSalaryStructure.objects.filter(
+            business=business,
+            employee_id=employee_id,
+            effective_from__lte=period_end,
+        ).filter(
+            Q(effective_to__isnull=True) | Q(effective_to__gte=period_start),
+        ).order_by('-effective_from', '-created_at', '-pk').first()
+
     @classmethod
     @transaction.atomic
     def calculate_payroll_run(cls, payroll_run):
@@ -202,6 +225,25 @@ class PayrollService:
         total_gross = Decimal('0.00')
         total_deductions = Decimal('0.00')
         total_net = Decimal('0.00')
+
+        # Resolve effective rates before deleting existing items so missing pay config
+        # blocks cleanly without mutating the run.
+        current_rate = cls.effective_rate_subquery(business, payroll_run.period_start, payroll_run.period_end)
+        missing_staff = list(
+            employees.exclude(salary_type='HOURLY').annotate(
+                effective_rate=Subquery(current_rate)
+            ).filter(
+                Q(effective_rate__isnull=True) | Q(effective_rate__lte=0)
+            ).order_by('employee_code', 'pk').values_list('employee_code', 'first_name', 'last_name')
+        )
+        if missing_staff:
+            labels = [
+                f"{code} ({(first + ' ' + last).strip()})" if (first or last).strip() else code
+                for code, first, last in missing_staff
+            ]
+            raise ValidationError({
+                'salary_structure': [f"Missing effective salary structure for: {', '.join(labels)}"]
+            })
 
         # Clear existing items for re-calculation
         payroll_run.items.all().delete()
@@ -221,9 +263,6 @@ class PayrollService:
             half_days[employee_id][day] = paid
 
         advance_totals = cls.advance_deductions(business, employees.values('pk'), payroll_run.period_end)
-        current_rate = EmployeeSalaryStructure.objects.filter(
-            business=business, employee_id=OuterRef('pk'), is_current=True
-        ).values('base_salary')[:1]
         period_records = AttendanceRecord.objects.filter(
             business=business, date__range=(payroll_run.period_start, payroll_run.period_end)
         ).only('employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out').order_by()
@@ -246,9 +285,7 @@ class PayrollService:
                 components.clear()
 
         for emp in staff.iterator(chunk_size=200):
-            base_salary = emp.current_rate if emp.current_rate is not None else (
-                Decimal('0') if emp.salary_type == 'HOURLY' else Decimal('30000.00')
-            )
+            base_salary = emp.current_rate if emp.current_rate is not None else Decimal('0')
 
             effective_daily_hours = standard_daily_hours if standard_daily_hours > Decimal('0.00') else Decimal('8.0')
             salary_type = getattr(emp, 'salary_type', 'MONTHLY') or 'MONTHLY'

@@ -1,26 +1,26 @@
 # WorkPulse backend roadmap
 
-**40 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, tasks 2.10–2.16 complete and 8 open tasks. Phase 3 has not started.
+**39 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, tasks 2.10–2.17 complete and 7 open tasks. Phase 3 has not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
 | Phase | Open | State | Completion evidence |
 | --- | ---: | --- | --- |
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
-| 2. API and business rules | 8 | Open | Tasks 2.17–2.24 plus the full regression suite |
+| 2. API and business rules | 7 | Open | Tasks 2.18–2.24 plus the full regression suite |
 | 3. Database performance | 6 | On hold | Local PostgreSQL measurements and query budgets |
 | 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **40** | | **8 in Phase 2 and 32 in Phases 3–8** |
+| **Total** | **39** | | **7 in Phase 2 and 32 in Phases 3–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **2.17**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **2.18**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -44,7 +44,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 
 - [x] **2.15** Separate expense submission from approval. A submitter cannot set the approval state, and duplicate decisions or ordinary edits cannot change an approved amount in reports. Evidence: `ExpenseSerializer` `status` read-only + `ExpenseViewSet` server-owned `PENDING` create, `approve`/`reject` actions with 409 repeat-decision/edit/delete guards and self-review 403 block; 18/18 tests passing across `test_expense_workflow.py` and `test_monthly_finance.py`; Django check & migration check clean.
 - [x] **2.16** Protect cashbook balances on changes and retries. A documented edit or reversal policy preserves the ledger, stored balances and report totals for backdated and repeated entries. Evidence: `CashbookService.recalculate_balances` / `reverse_transaction`, idempotent reference retries (409 on mismatch), immutable financial terms and delete block (409) documented in `docs/MONTHLY_FINANCE.md`; 21/21 tests passing across `test_cashbook_integrity.py`, `test_expense_workflow.py` and `test_monthly_finance.py`; Django check & migration check clean.
-- [ ] **2.17** Use salary structures effective for the pay period. A rate change across two months leaves earlier earnings intact, multiple effective rates follow an agreed rule and missing pay configuration is surfaced instead of silently assigning a salary.
+- [x] **2.17** Use salary structures effective for the pay period. A rate change across two months leaves earlier earnings intact, multiple effective rates follow an agreed rule and missing pay configuration is surfaced instead of silently assigning a salary. Evidence: owner-approved rule (latest effective on or before `period_end`, ordered by `effective_from, created_at, pk`; HTTP 400 blocking missing non-hourly structures without ₹30,000 fallback) via `PayrollService.effective_rate_subquery` / `effective_structure` across payroll, statements, hourly earnings and overtime; 66/66 tests passing across `test_effective_salary.py`, `test_payroll.py`, `test_monthly_finance.py`, `test_overtime_scope.py`, `test_phase1.py`, `test_step3.py` and `test_closed_periods.py`; Django check & migration check clean.
 - [ ] **2.18** Make deduction and rounding rules explicit. Owner-approved example calculations match previews, payroll items, payslips and reports for hourly and fixed pay, with effective dates and no retroactive change to issued slips.
 - [ ] **2.19** Connect loan repayments to payroll. A scheduled installment, final partial installment, repeat calculation and failed approval reconcile the outstanding balance exactly once, separately from advances.
 - [ ] **2.20** Enforce one payment lifecycle for all salary payment routes. A direct create, edit, delete, retry or disbursement cannot bypass run approval, duplicate settlement or leave payroll and cashbook out of balance.

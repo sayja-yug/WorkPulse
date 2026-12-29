@@ -191,23 +191,38 @@ class PayslipViewSet(PrivateResponseMixin, viewsets.ReadOnlyModelViewSet):
     @extend_schema(parameters=[EarningsQuery], filters=False, responses=responses(EARNINGS, not_found=True))
     @action(detail=False, methods=['get'], url_path='hourly-earnings')
     def hourly_earnings(self, request):
+        from calendar import monthrange
         query = validated_query(request, EarningsQuery)
         business = request.business
         employee = get_object_or_404(statement_employees(request, query), pk=query['employee'])
         if employee.salary_type != 'HOURLY':
             return Response({'months': []})
-        structure = employee.salary_structures.filter(business=business, is_current=True).first()
-        if not structure or structure.base_salary <= 0:
-            return Response({'months': [], 'missing_rate': True})
         policy = PayrollService.get_company_policy(business)
         records = employee.attendance_records.filter(
             business=business, date__lte=timezone.localdate(timezone=business_zone(business)))
         records = PayrollService.with_half_leave(filter_month(records, 'date', query.get('month')), business).order_by('-date')
         months = []
-        for month, rows in groupby(records.iterator(), lambda r: r.date.strftime('%B %Y')):
+        latest_rate = None
+        missing_any = False
+        for month_start, rows in groupby(records.iterator(), lambda r: r.date.replace(day=1)):
+            month_end = month_start.replace(day=monthrange(month_start.year, month_start.month)[1])
+            structure = PayrollService.effective_structure(business, employee.pk, month_start, month_end)
+            if not structure or structure.base_salary <= 0:
+                missing_any = True
+                continue
+            if latest_rate is None:
+                latest_rate = structure.base_salary
             wages = PayrollService.hourly_earnings(rows, structure.base_salary, policy)
-            months.append({'month': month, **wages})
-        return Response({'months': months, 'rate': structure.base_salary})
+            months.append({'month': month_start.strftime('%B %Y'), **wages})
+        if not months:
+            if query.get('month') or missing_any:
+                return Response({'months': [], 'missing_rate': True})
+            today = timezone.localdate(timezone=business_zone(business))
+            structure = PayrollService.effective_structure(business, employee.pk, today)
+            if not structure or structure.base_salary <= 0:
+                return Response({'months': [], 'missing_rate': True})
+            latest_rate = structure.base_salary
+        return Response({'months': months, 'rate': latest_rate})
 
     def get_queryset(self):
         query = validated_query(self.request, PayslipQuery)

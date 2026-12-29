@@ -503,12 +503,9 @@ class OvertimeConflict(APIException):
 def _compute_overtime_amount(record, business):
     from calendar import monthrange
     from decimal import Decimal
-    from apps.payroll.models import EmployeeSalaryStructure
     from apps.payroll.services import PayrollService
 
-    structure = EmployeeSalaryStructure.objects.filter(
-        business=business, employee_id=record.employee_id, is_current=True,
-    ).only('base_salary').first()
+    structure = PayrollService.effective_structure(business, record.employee_id, record.date)
     if not structure or structure.base_salary <= 0:
         return None
     policy = PayrollService.get_company_policy(business)

@@ -153,6 +153,7 @@ def test_advance_validation_and_summary(team):
 def test_recover_each_disbursed_installment_only_once_per_approval(team):
     client, owner, a, b, kind = team
     EmployeeSalaryStructure.objects.create(business=a.business, employee=a, effective_from=DAY, base_salary=1000)
+    EmployeeSalaryStructure.objects.create(business=b.business, employee=b, effective_from=DAY, base_salary=30000)
     for monthly in [10, 20]:
         Advance.objects.create(business=a.business, employee=a, amount=100, monthly_deduction=monthly, status='DISBURSED')
     run = PayrollRun.objects.create(business=a.business, period_start=DAY, period_end=DAY, name='December')
@@ -262,10 +263,11 @@ def test_insufficient_second_year_rolls_back_both_years(team):
 
 @pytest.mark.parametrize('paid', [True, False])
 def test_half_leave_is_not_a_full_absence_or_a_shortfall(team, paid):
-    client, owner, a, _, kind = team
+    client, owner, a, b, kind = team
     kind.is_paid = paid
     kind.save()
     EmployeeSalaryStructure.objects.create(business=a.business, employee=a, effective_from=DAY, base_salary=1000)
+    EmployeeSalaryStructure.objects.create(business=b.business, employee=b, effective_from=DAY, base_salary=30000)
     AttendanceRecord.objects.create(employee=a, business=a.business, date=DAY, working_hours=4, status='PRESENT')
     pk = client.post(LEAVE, application(is_half_day=True), format='json').json()['data']['id']
     client.force_authenticate(owner)
@@ -278,8 +280,9 @@ def test_half_leave_is_not_a_full_absence_or_a_shortfall(team, paid):
 
 
 def test_advance_cannot_exceed_pay_or_repeat_in_same_month(team):
-    _, owner, a, _, kind = team
+    _, owner, a, b, kind = team
     EmployeeSalaryStructure.objects.create(business=a.business, employee=a, effective_from=DAY, base_salary=100)
+    EmployeeSalaryStructure.objects.create(business=b.business, employee=b, effective_from=DAY, base_salary=30000)
     advance = Advance.objects.create(employee=a, business=a.business, amount=200, monthly_deduction=100,
                                      status='DISBURSED')
     for expected in [83, 0]:
@@ -294,10 +297,11 @@ def test_advance_cannot_exceed_pay_or_repeat_in_same_month(team):
 def test_manual_hourly_half_day_matches_estimates_and_payroll(team):
     from apps.payroll.statements import monthly_statements
 
-    client, owner, a, _, _ = team
+    client, owner, a, b, _ = team
     a.salary_type = 'HOURLY'
     a.save()
     EmployeeSalaryStructure.objects.create(business=a.business, employee=a, effective_from=DAY, base_salary=100)
+    EmployeeSalaryStructure.objects.create(business=b.business, employee=b, effective_from=DAY, base_salary=30000)
     AttendanceRecord.objects.create(employee=a, business=a.business, date=DAY, status='PRESENT', source='MANUAL')
     pk = client.post(LEAVE, application(is_half_day=True), format='json').json()['data']['id']
     client.force_authenticate(owner)

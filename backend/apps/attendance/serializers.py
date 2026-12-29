@@ -139,11 +139,44 @@ class CorrectionResultSerializer(serializers.Serializer):
     data = AttendanceCorrectionSerializer()
 
 
+class HolidayQuery(PageQuery):
+    branch = serializers.UUIDField(required=False)
+    type = serializers.ChoiceField(choices=Holiday.Type.choices, required=False)
+    is_active = serializers.BooleanField(required=False)
+
+
 class HolidaySerializer(serializers.ModelSerializer):
     class Meta:
         model = Holiday
         fields = '__all__'
         read_only_fields = ['id', 'business', 'created_at', 'updated_at']
+
+    def validate_name(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Enter a holiday name.')
+        return cleaned
+
+    def validate_branch(self, value):
+        request = self.context.get('request')
+        business = getattr(request, 'business', None)
+        if value is not None and business is not None and value.business_id != business.pk:
+            raise serializers.ValidationError('Choose a branch in your company.')
+        return value
+
+    def validate(self, attrs):
+        request = self.context.get('request')
+        business = getattr(request, 'business', None)
+        if business is not None:
+            name = attrs.get('name', getattr(self.instance, 'name', None))
+            day = attrs.get('date', getattr(self.instance, 'date', None))
+            if name and day:
+                duplicates = Holiday.objects.filter(business=business, date=day, name__iexact=name)
+                if self.instance is not None:
+                    duplicates = duplicates.exclude(pk=self.instance.pk)
+                if duplicates.exists():
+                    raise serializers.ValidationError({'name': ['A holiday with this name already exists on this date.']})
+        return attrs
 
 
 class OvertimeRecordSerializer(serializers.ModelSerializer):

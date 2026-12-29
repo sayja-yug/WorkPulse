@@ -1,7 +1,7 @@
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from django.utils import timezone
 from rest_framework import mixins, viewsets, permissions, status, views
 from rest_framework.decorators import action
@@ -22,6 +22,7 @@ from .serializers import (
     EmployeePunchSerializer, ManualEntrySerializer,
     CheckInPunchSerializer,
     AttendanceCorrectionSerializer, CorrectionQuery, CorrectionDecisionSerializer, CorrectionResultSerializer,
+    HolidayQuery,
     HolidaySerializer,
     OvertimeRecordSerializer
 )
@@ -437,12 +438,60 @@ class AttendanceCorrectionViewSet(PrivateResponseMixin, mixins.CreateModelMixin,
         return self._decide(request, False)
 
 
-class HolidayViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
+@extend_schema_view(list=extend_schema(parameters=[HolidayQuery], filters=False))
+class HolidayViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelViewSet):
     serializer_class = HolidaySerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, IsBusinessMember, HasPermission]
     permission_map = {'read': ['attendance.view'], 'write': ['attendance.mark']}
-    queryset = Holiday.objects.order_by('date', 'pk')
-    filterset_fields = ['is_active', 'type']
+    queryset = Holiday.objects.select_related('branch').order_by('date', 'pk')
+
+    def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Holiday.objects.none()
+        query = validated_query(self.request, HolidayQuery)
+        _, branches = workforce_scope(self.request, self.request.business)
+        rows = Holiday.objects.filter(
+            business=self.request.business,
+        ).filter(
+            Q(branch__isnull=True) | Q(branch__in=branches)
+        ).select_related('branch').order_by('date', 'pk')
+        if 'branch' in query:
+            rows = rows.filter(Q(branch__isnull=True) | Q(branch_id=query['branch']))
+        if 'type' in query:
+            rows = rows.filter(type=query['type'])
+        if 'is_active' in query:
+            rows = rows.filter(is_active=query['is_active'])
+        return rows
+
+    def _ensure_branch_write_allowed(self, branch):
+        user = self.request.user
+        business = self.request.business
+        if user.is_superuser:
+            return
+        scope = PermissionService.get_user_scope(user, business)
+        if scope == 'BUSINESS':
+            return
+        if branch is None:
+            raise PermissionDenied('Only company-wide managers can manage company-wide holidays.')
+        if scope == 'BRANCH':
+            allowed = set(PermissionService.get_accessible_branch_ids(user, business))
+            if branch.pk in allowed:
+                return
+        raise PermissionDenied('You can only manage holidays for your assigned branch.')
+
+    def perform_create(self, serializer):
+        self._ensure_branch_write_allowed(serializer.validated_data.get('branch'))
+        serializer.save(business=self.request.business)
+
+    def perform_update(self, serializer):
+        self._ensure_branch_write_allowed(serializer.instance.branch)
+        if 'branch' in serializer.validated_data:
+            self._ensure_branch_write_allowed(serializer.validated_data['branch'])
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._ensure_branch_write_allowed(instance.branch)
+        instance.delete()
 
 
 class OvertimeRecordViewSet(TenantViewSetMixin, viewsets.ModelViewSet):

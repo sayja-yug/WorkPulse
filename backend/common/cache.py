@@ -1,0 +1,145 @@
+"""Tenant- and scope-isolated cache helpers with fail-open degradation."""
+import hashlib
+import logging
+from urllib.parse import urlparse
+
+from django.core.cache import cache
+from django.db import transaction
+
+logger = logging.getLogger(__name__)
+
+KEY_PREFIX = 'wp:v1'
+DEFAULT_TTL = 60
+
+
+def _digest(value):
+    return hashlib.sha256(str(value).encode('utf-8')).hexdigest()[:16]
+
+
+def build_cache_key(namespace, business_id=None, scope=None, **parts):
+    """Build a deterministic, versioned, tenant-scoped cache key.
+
+    Format: wp:v1:{namespace}:[b:{business_id}:][s:{scope_hash}:][k=v...]
+    """
+    tokens = [KEY_PREFIX, str(namespace)]
+    if business_id is not None:
+        tokens.append(f'b:{business_id}')
+    if scope is not None:
+        tokens.append(f's:{_digest(scope)}')
+    for k in sorted(parts):
+        tokens.append(f'{k}:{parts[k]}')
+    return ':'.join(tokens)
+
+
+def scope_fingerprint(user, business):
+    """Encode a user's exact access boundary within a business.
+
+    Prevents sharing cached payloads across companies, branches, roles, or users.
+    """
+    from apps.accounts.services import PermissionService
+
+    if not user or not getattr(user, 'is_authenticated', False):
+        return 'anon'
+    if user.is_superuser:
+        return f'super:{user.pk}:b:{business.pk if business else "none"}'
+    if not business:
+        return f'u:{user.pk}:nobiz'
+
+    roles = sorted(set(PermissionService.get_user_roles(user, business)))
+    branch_scoped = PermissionService.is_branch_scoped(user, business)
+    if branch_scoped:
+        branches = sorted(str(bid) for bid in PermissionService.get_accessible_branch_ids(user, business))
+        branch_part = ','.join(branches) or 'none'
+    else:
+        branch_part = 'all'
+    return f'b:{business.pk}|u:{user.pk}|r:{",".join(roles)}|br:{branch_part}'
+
+
+def safe_cache_get(key, default=None):
+    """Read from cache, failing open to `default` on backend outage."""
+    try:
+        val = cache.get(key, default)
+        return val
+    except Exception as exc:
+        logger.warning('Cache get failed (%s); falling back to DB.', exc.__class__.__name__)
+        return default
+
+
+def safe_cache_set(key, value, ttl=DEFAULT_TTL):
+    """Write to cache with a mandatory positive TTL, failing open on outage."""
+    if not ttl or int(ttl) <= 0:
+        raise ValueError('Cache TTL must be a positive integer (no immortal entries).')
+    try:
+        cache.set(key, value, timeout=int(ttl))
+        return True
+    except Exception as exc:
+        logger.warning('Cache set failed (%s); continuing without cache.', exc.__class__.__name__)
+        return False
+
+
+def safe_cache_delete(*keys):
+    """Delete one or more keys, failing open on backend outage."""
+    for key in keys:
+        try:
+            cache.delete(key)
+        except Exception as exc:
+            logger.warning('Cache delete failed (%s).', exc.__class__.__name__)
+
+
+def delete_on_commit(*keys):
+    """Schedule cache invalidation only after the surrounding DB transaction commits."""
+    captured = tuple(keys)
+    transaction.on_commit(lambda: safe_cache_delete(*captured))
+
+
+def namespace_version_key(namespace, business_id):
+    return build_cache_key('ver', business_id=business_id, ns=namespace)
+
+
+def get_namespace_version(namespace, business_id):
+    key = namespace_version_key(namespace, business_id)
+    val = safe_cache_get(key, None)
+    if val is None:
+        val = 1
+        safe_cache_set(key, val, ttl=86400)
+    return int(val)
+
+
+def bump_namespace_version(namespace, business_id):
+    """O(1) per-business namespace invalidation without Redis KEYS/SCAN."""
+    key = namespace_version_key(namespace, business_id)
+    try:
+        try:
+            return cache.incr(key)
+        except ValueError:
+            cache.set(key, 2, timeout=86400)
+            return 2
+    except Exception as exc:
+        logger.warning('Cache version bump failed (%s).', exc.__class__.__name__)
+        return None
+
+
+def bump_namespace_on_commit(namespace, business_id):
+    transaction.on_commit(lambda: bump_namespace_version(namespace, business_id))
+
+
+def get_or_set_cached(key, ttl, loader):
+    """Return `(value, hit)` using safe fail-open cache access."""
+    sentinel = object()
+    cached = safe_cache_get(key, sentinel)
+    if cached is not sentinel:
+        return cached, True
+    value = loader()
+    safe_cache_set(key, value, ttl=ttl)
+    return value, False
+
+
+def validate_loopback_redis_url(url):
+    """Ensure test/local Redis URLs never point at a remote server."""
+    parsed = urlparse(url or '')
+    host = (parsed.hostname or '').lower()
+    if parsed.scheme not in ('redis', 'rediss') or host not in {'127.0.0.1', 'localhost', '::1'}:
+        raise ValueError(
+            f'Refusing non-loopback Redis URL host {host!r}; use 127.0.0.1, localhost, or ::1.'
+        )
+    return url

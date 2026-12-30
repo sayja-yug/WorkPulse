@@ -16,7 +16,27 @@ logger = logging.getLogger(__name__)
 class PermissionService:
     """Service for checking and managing user permissions."""
 
-    CACHE_TTL = 300  # 5 minutes
+    CACHE_TTL = 60  # 1 minute (short bounded TTL; invalidated on commit)
+
+    @classmethod
+    def permissions_cache_key(cls, user_id, business_id):
+        from common.cache import build_cache_key
+        return build_cache_key('perms', business_id=business_id, u=user_id)
+
+    @classmethod
+    def get_cached_permissions(cls, user, business):
+        """Return `(permission_set, cache_hit)` scoped strictly to `(business, user)`.
+
+        Superusers bypass shared cache so global privileges never enter tenant keys.
+        """
+        from common.cache import get_or_set_cached
+        if user.is_superuser:
+            return cls.get_user_permissions(user, business), False
+        key = cls.permissions_cache_key(user.pk, business.pk)
+        values, hit = get_or_set_cached(
+            key, cls.CACHE_TTL, lambda: sorted(cls.get_user_permissions(user, business))
+        )
+        return set(values), hit
 
     @classmethod
     def get_user_permissions(cls, user, business):
@@ -117,9 +137,9 @@ class PermissionService:
 
     @classmethod
     def invalidate_cache(cls, user_id, business_id):
-        """Clear cached permissions when roles change."""
-        cache_key = f'user_perms:{user_id}:{business_id}'
-        cache.delete(cache_key)
+        """Clear cached permissions when roles or grants change."""
+        from common.cache import safe_cache_delete
+        safe_cache_delete(cls.permissions_cache_key(user_id, business_id))
 
     @classmethod
     def get_user_scope(cls, user, business):

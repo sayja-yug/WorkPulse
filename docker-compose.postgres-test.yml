@@ -1,0 +1,19 @@
+# Disposable local PostgreSQL only (tmpfs — discarded when container stops).
+# Usage: docker compose -f docker-compose.postgres-test.yml up -d
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: workpulse_pg_test
+    environment:
+      POSTGRES_DB: workpulse_disposable
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    ports:
+      - "127.0.0.1:5432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d workpulse_disposable"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

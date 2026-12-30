@@ -42,6 +42,8 @@ class BusinessViewSet(PrivateListMixin, viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Business.objects.none()
         user = self.request.user
         owner_prefetch = Prefetch(
             'memberships',
@@ -81,6 +83,8 @@ class BusinessViewSet(PrivateListMixin, viewsets.ModelViewSet):
 
     def get_serializer(self, *args, **kwargs):
         result = super().get_serializer(*args, **kwargs)
+        if getattr(self, 'swagger_fake_view', False):
+            return result
         user = self.request.user
         if self.action in ('list', 'retrieve') and not user.is_superuser:
             platform_roles = set(user.user_roles.filter(

@@ -10,6 +10,7 @@ from common.mixins import PrivateResponseMixin, TenantViewSetMixin
 from common.permissions import HasPermission, IsBusinessMember
 from common.query import validated_query
 from common.schema import DAY, fields, obj, page, responses, success
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from .scope import workforce_scope, business_zone
 from apps.accounts.services import PermissionService
@@ -312,6 +313,7 @@ class CheckInView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     required_permissions = ['attendance.mark_own']
 
+    @extend_schema(request=CheckInPunchSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self, request):
         serializer = CheckInPunchSerializer(data=request.data)
@@ -342,6 +344,7 @@ class CheckOutView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     required_permissions = ['attendance.mark_own']
 
+    @extend_schema(request=CheckInPunchSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self, request):
         serializer = CheckInPunchSerializer(data=request.data)

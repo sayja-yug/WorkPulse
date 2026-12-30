@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.contrib.auth import update_session_auth_hash
 from django.db import models, transaction
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 from rest_framework import generics, permissions, serializers, status, views
 from rest_framework.exceptions import PermissionDenied
@@ -89,6 +90,7 @@ class LoginView(PrivateResponseMixin, TokenObtainPairView):
 class LogoutView(PrivateResponseMixin, views.APIView):
     """Sign out the current session. Repeated sign-outs are safe."""
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         refresh = request.data.get('refresh') if isinstance(request.data, dict) else None
         if isinstance(refresh, str) and refresh:
@@ -110,6 +112,7 @@ class ForgotPasswordView(PrivateResponseMixin, views.APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
+    @extend_schema(request=ForgotPasswordSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         from .recovery import send_password_reset_email
 
@@ -137,6 +140,7 @@ class ResetPasswordView(PrivateResponseMixin, views.APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
+    @extend_schema(request=ResetPasswordSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self, request):
         from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
@@ -174,6 +178,7 @@ class ResetPasswordView(PrivateResponseMixin, views.APIView):
 class ChangePasswordView(views.APIView):
     """Change password for the authenticated user."""
 
+    @extend_schema(request=ChangePasswordSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         serializer = ChangePasswordSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
@@ -204,6 +209,7 @@ class ProfileView(PrivateResponseMixin, views.APIView):
 class VerifyAccountView(PrivateResponseMixin, views.APIView):
     """Verify the authenticated user's email/phone during onboarding."""
 
+    @extend_schema(request=UserUpdateSerializer, responses=OpenApiTypes.OBJECT)
     def patch(self, request):
         serializer = UserUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -215,6 +221,7 @@ class ProfileAvatarView(PrivateResponseMixin, views.APIView):
     """Upload user avatar."""
     parser_classes = [MultiPartParser]
 
+    @extend_schema(request=OpenApiTypes.BINARY, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         if 'avatar' not in request.FILES:
             return Response(
@@ -229,6 +236,7 @@ class ProfileAvatarView(PrivateResponseMixin, views.APIView):
 class UserBusinessesView(PrivateResponseMixin, views.APIView):
     """List businesses the current user belongs to."""
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         return Response({'success': True, 'data': company_directory(request.user)})
 
@@ -397,6 +405,7 @@ class UserRoleAssignView(PrivateResponseMixin, views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['role.assign']
 
+    @extend_schema(request=UserRoleAssignSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         serializer = UserRoleAssignSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -466,6 +475,8 @@ class PermissionListView(PrivateListMixin, generics.ListAPIView):
     required_permissions = ['role.view']
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Permission.objects.none()
         return PermissionService.tenant_permissions().filter(
             code__in=PermissionService.get_user_permissions(self.request.user, self.request.business)
         ).order_by('module', 'code', 'pk')
@@ -476,6 +487,7 @@ class PermissionListView(PrivateListMixin, generics.ListAPIView):
 class UserPermissionsView(PrivateResponseMixin, views.APIView):
     """Get the current user's permissions for the active business."""
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         business = resolve_business(request)
         if not business:
@@ -507,6 +519,7 @@ class InvitationCreateView(PrivateResponseMixin, views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['employee.create', 'role.assign']
 
+    @extend_schema(request=InvitationCreateSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self, request):
         from .recovery import send_invitation_email
@@ -601,6 +614,7 @@ class InvitationAcceptView(PrivateResponseMixin, views.APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
+    @extend_schema(request=InvitationAcceptSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self, request):
         serializer = InvitationAcceptSerializer(data=request.data)

@@ -45,7 +45,7 @@ class BranchSerializer(CompanyCodeSerializer):
     manager_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
     employee_count = serializers.SerializerMethodField()
 
-    def get_manager(self, obj):
+    def get_manager(self, obj) -> dict | None:
         if not hasattr(obj, 'branch_managers'):
             obj.branch_managers = list(manager_assignments(obj.business_id).filter(branch=obj)[:1])
         if not obj.branch_managers:
@@ -63,15 +63,15 @@ class BranchSerializer(CompanyCodeSerializer):
             'designation': emp.designation.name if (emp and emp.designation) else 'Branch Manager',
         }
 
-    def get_manager_name(self, obj):
+    def get_manager_name(self, obj) -> str | None:
         mgr = self.get_manager(obj)
         return mgr['name'] if mgr else 'Unassigned'
 
-    def get_manager_email(self, obj):
+    def get_manager_email(self, obj) -> str | None:
         mgr = self.get_manager(obj)
         return mgr['email'] if mgr else ''
 
-    def get_employee_count(self, obj):
+    def get_employee_count(self, obj) -> int:
         if hasattr(obj, 'staff_count'):
             return obj.staff_count
         return obj.employees.filter(business_id=obj.business_id).count()

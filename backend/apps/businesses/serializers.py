@@ -70,7 +70,7 @@ class BusinessSerializer(CompanyFields):
         ]
         read_only_fields = ['id', 'slug', 'is_active', 'created_at', 'updated_at']
 
-    def get_subscription(self, obj):
+    def get_subscription(self, obj) -> dict | None:
         sub = getattr(obj, 'subscription', None)
         if not sub or not sub.plan:
             return None
@@ -83,12 +83,12 @@ class BusinessSerializer(CompanyFields):
             'monthly_price': float(sub.plan.monthly_price),
         }
 
-    def get_total_employees(self, obj):
+    def get_total_employees(self, obj) -> int:
         if hasattr(obj, 'total_emp_count'):
             return obj.total_emp_count
         return obj.employees.count()
 
-    def get_active_employees(self, obj):
+    def get_active_employees(self, obj) -> int:
         if hasattr(obj, 'active_emp_count'):
             return obj.active_emp_count
         return obj.employees.filter(status='ACTIVE').count()
@@ -99,11 +99,11 @@ class BusinessSerializer(CompanyFields):
             return prefetched[0] if prefetched else None
         return obj.memberships.filter(is_owner=True).select_related('user').first()
 
-    def get_owner_name(self, obj):
+    def get_owner_name(self, obj) -> str | None:
         owner_membership = self._get_owner_membership(obj)
         return owner_membership.user.full_name if owner_membership and owner_membership.user else ''
 
-    def get_owner_email(self, obj):
+    def get_owner_email(self, obj) -> str | None:
         owner_membership = self._get_owner_membership(obj)
         return owner_membership.user.email if owner_membership and owner_membership.user else ''
 
@@ -129,15 +129,15 @@ class BusinessListSerializer(serializers.ModelSerializer):
             'total_employees', 'active_employees', 'owner_name', 'owner_email'
         ]
 
-    def get_plan_name(self, obj):
+    def get_plan_name(self, obj) -> str | None:
         sub = getattr(obj, 'subscription', None)
         return sub.plan.name if sub and sub.plan else None
 
-    def get_plan_code(self, obj):
+    def get_plan_code(self, obj) -> str | None:
         sub = getattr(obj, 'subscription', None)
         return sub.plan.code if sub and sub.plan else None
 
-    def get_plan_price(self, obj):
+    def get_plan_price(self, obj) -> float | None:
         sub = getattr(obj, 'subscription', None)
         if not sub:
             return None
@@ -145,24 +145,24 @@ class BusinessListSerializer(serializers.ModelSerializer):
             return float(sub.plan.annual_price or sub.plan.monthly_price * 12)
         return float(sub.plan.monthly_price)
 
-    def get_subscription_status(self, obj):
+    def get_subscription_status(self, obj) -> str | None:
         sub = getattr(obj, 'subscription', None)
         return sub.status if sub else None
 
-    def get_billing_cycle(self, obj):
+    def get_billing_cycle(self, obj) -> str | None:
         sub = getattr(obj, 'subscription', None)
         return sub.billing_cycle if sub else None
 
-    def get_current_period_end(self, obj):
+    def get_current_period_end(self, obj) -> str | None:
         sub = getattr(obj, 'subscription', None)
         return sub.current_period_end if sub else None
 
-    def get_total_employees(self, obj):
+    def get_total_employees(self, obj) -> int:
         if hasattr(obj, 'total_emp_count'):
             return obj.total_emp_count
         return obj.employees.count()
 
-    def get_active_employees(self, obj):
+    def get_active_employees(self, obj) -> int:
         if hasattr(obj, 'active_emp_count'):
             return obj.active_emp_count
         return obj.employees.filter(status='ACTIVE').count()
@@ -173,11 +173,11 @@ class BusinessListSerializer(serializers.ModelSerializer):
             return prefetched[0] if prefetched else None
         return obj.memberships.filter(is_owner=True).select_related('user').first()
 
-    def get_owner_name(self, obj):
+    def get_owner_name(self, obj) -> str | None:
         owner_membership = self._get_owner_membership(obj)
         return owner_membership.user.full_name if owner_membership and owner_membership.user else ''
 
-    def get_owner_email(self, obj):
+    def get_owner_email(self, obj) -> str | None:
         owner_membership = self._get_owner_membership(obj)
         return owner_membership.user.email if owner_membership and owner_membership.user else ''
 

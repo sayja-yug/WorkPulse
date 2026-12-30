@@ -1,6 +1,8 @@
 """Owner-only onboarding. The caller's session always stays with the owner."""
 from django.contrib.auth.password_validation import validate_password
 from django.db import IntegrityError, transaction
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from django.db.models import Q
 from rest_framework import permissions, serializers, views
 from rest_framework.exceptions import PermissionDenied
@@ -114,6 +116,7 @@ class RegisterView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['employee.create', 'role.assign']
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         business = request.business
         held = PermissionService.get_user_permissions(request.user, business)
@@ -127,6 +130,7 @@ class RegisterView(views.APIView):
                 'id', 'employee_code', 'first_name', 'last_name', 'email', 'branch_id')),
         }})
 
+    @extend_schema(request=StaffInput, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         form = StaffInput(data=request.data)
         form.is_valid(raise_exception=True)

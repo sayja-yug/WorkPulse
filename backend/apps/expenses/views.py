@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 from django.db import transaction
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status, views, viewsets
 from rest_framework.decorators import action
@@ -148,6 +149,7 @@ class CashbookBalanceView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, HasPermission]
     permission_map = {'read': ['expense.view'], 'write': ['expense.create'], 'approve': ['expense.approve']}
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         business = request.business
         grants = company_grants(request.user, business)

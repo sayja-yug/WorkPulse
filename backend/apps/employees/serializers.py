@@ -9,7 +9,7 @@ from .services import business_today, completed_tenure
 
 
 class EmployeeSerializer(serializers.ModelSerializer):
-    full_name = serializers.ReadOnlyField()
+    full_name = serializers.CharField(read_only=True)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     department_name = serializers.CharField(source='department.name', read_only=True)
     designation_name = serializers.CharField(source='designation.name', read_only=True)
@@ -172,7 +172,7 @@ class EmployeeListQuery(PageQuery):
 
 class EmployeeListSerializer(serializers.ModelSerializer):
     avatar = serializers.ImageField(source='user.avatar', read_only=True, allow_null=True)
-    full_name = serializers.ReadOnlyField()
+    full_name = serializers.CharField(read_only=True)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     department_name = serializers.CharField(source='department.name', read_only=True)
     designation_name = serializers.CharField(source='designation.name', read_only=True)

@@ -508,6 +508,8 @@ class EmployeeDocumentViewSet(viewsets.ModelViewSet):
         return employees
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return EmployeeDocument.objects.none()
         qs = EmployeeDocument.objects.filter(employee__in=self._employees())
         business = getattr(self.request, 'business', None)
         if not business or not PermissionService.has_permissions(self.request.user, business, ['employee.view_bank']):
@@ -516,7 +518,8 @@ class EmployeeDocumentViewSet(viewsets.ModelViewSet):
 
     def get_serializer(self, *args, **kwargs):
         serializer = super().get_serializer(*args, **kwargs)
-        serializer.fields['employee'].queryset = self._employees()
+        if not getattr(self, 'swagger_fake_view', False):
+            serializer.fields['employee'].queryset = self._employees()
         return serializer
 
     def perform_create(self, serializer):

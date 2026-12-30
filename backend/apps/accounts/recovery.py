@@ -61,3 +61,20 @@ def send_password_reset_email(user):
         fail_silently=False,
     )
     return token
+
+
+def send_invitation_email(invitation):
+    base_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+    link = f'{base_url}/accept-invitation?token={quote(invitation.token, safe="")}'
+    role_name = invitation.role.name if invitation.role_id else 'Team member'
+    send_mail(
+        subject=f'You are invited to join {invitation.business.name} on WorkPulse',
+        message=(
+            f'You have been invited to join {invitation.business.name} as {role_name}.\n\n'
+            f'Accept your invitation using this link (expires {invitation.expires_at.date().isoformat()}):\n'
+            f'{link}\n'
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[invitation.email],
+        fail_silently=False,
+    )

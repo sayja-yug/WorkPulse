@@ -502,12 +502,15 @@ class UserPermissionsView(PrivateResponseMixin, views.APIView):
 
 # ─── Invitation Views ───────────────────────────────────────────────────
 
-class InvitationCreateView(views.APIView):
+class InvitationCreateView(PrivateResponseMixin, views.APIView):
     """Create and send a business invitation."""
     permission_classes = [permissions.IsAuthenticated, HasPermission, ActiveOwner]
     required_permissions = ['employee.create', 'role.assign']
 
+    @transaction.atomic
     def post(self, request):
+        from .recovery import send_invitation_email
+
         serializer = InvitationCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -518,17 +521,23 @@ class InvitationCreateView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Check for existing pending invitation
-        existing = Invitation.objects.filter(
+        email = serializer.validated_data['email'].strip().lower()
+
+        # Expire stale pending invitations so the email can be cleanly re-invited.
+        existing = Invitation.objects.select_for_update().filter(
             business=business,
-            email=serializer.validated_data['email'],
+            email__iexact=email,
             status=Invitation.Status.PENDING,
         ).first()
         if existing:
-            return Response(
-                {'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': 'An invitation is already pending for this email.'}},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            if existing.is_expired:
+                existing.status = Invitation.Status.EXPIRED
+                existing.save(update_fields=['status'])
+            else:
+                return Response(
+                    {'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': 'An invitation is already pending for this email.'}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         # Validate role
         try:
@@ -550,7 +559,7 @@ class InvitationCreateView(views.APIView):
         token = AuthService.generate_invitation_token()
         invitation = Invitation.objects.create(
             business=business,
-            email=serializer.validated_data['email'],
+            email=email,
             phone=serializer.validated_data.get('phone', ''),
             first_name=serializer.validated_data.get('first_name', ''),
             last_name=serializer.validated_data.get('last_name', ''),
@@ -563,7 +572,8 @@ class InvitationCreateView(views.APIView):
             message=serializer.validated_data.get('message', ''),
         )
 
-        # TODO: Send invitation email via Celery
+        send_invitation_email(invitation)
+        logger.info('Invitation email dispatched for business %s.', business.pk)
 
         return Response(
             {'success': True, 'data': InvitationSerializer(invitation).data},
@@ -571,7 +581,7 @@ class InvitationCreateView(views.APIView):
         )
 
 
-class InvitationListView(generics.ListAPIView):
+class InvitationListView(PrivateListMixin, generics.ListAPIView):
     """List invitations for the current business."""
     serializer_class = InvitationSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
@@ -582,11 +592,11 @@ class InvitationListView(generics.ListAPIView):
         if business:
             return Invitation.objects.filter(business=business).select_related(
                 'invited_by', 'role', 'business'
-            )
+            ).order_by('-created_at', 'pk')
         return Invitation.objects.none()
 
 
-class InvitationAcceptView(views.APIView):
+class InvitationAcceptView(PrivateResponseMixin, views.APIView):
     """Accept an invitation and join the business."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -599,7 +609,7 @@ class InvitationAcceptView(views.APIView):
         token = serializer.validated_data['token']
 
         try:
-            invitation = Invitation.objects.select_for_update().select_related('business', 'role').get(
+            invitation = Invitation.objects.select_for_update().select_related('business', 'role', 'invited_by').get(
                 token=token,
                 status=Invitation.Status.PENDING,
             )
@@ -617,12 +627,24 @@ class InvitationAcceptView(views.APIView):
                 status=status.HTTP_410_GONE,
             )
 
-        if not invitation.invited_by or not PermissionService.has_permissions(
-            invitation.invited_by, invitation.business, ['role.assign', 'employee.create']
+        if not invitation.business.is_active:
+            raise PermissionDenied('This company is no longer active.')
+
+        if (
+            not invitation.invited_by
+            or not invitation.invited_by.is_active
+            or not PermissionService.has_permissions(
+                invitation.invited_by, invitation.business, ['role.assign', 'employee.create']
+            )
         ):
             raise PermissionDenied('The inviter no longer has permission to assign this role.')
         require_owner(invitation.invited_by, invitation.business)
         validate_assignment(invitation.invited_by, invitation.business, invitation.role, invitation.branch_id)
+        from apps.branches.models import Branch
+        if invitation.branch_id and not Branch.objects.filter(
+            pk=invitation.branch_id, business=invitation.business,
+        ).exists():
+            raise PermissionDenied('The invited branch is no longer available in this company.')
 
         # Create or get user
         user, created = User.objects.get_or_create(

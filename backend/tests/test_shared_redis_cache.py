@@ -215,18 +215,23 @@ def test_validate_loopback_redis_url_rejects_remote():
 
 
 def test_safe_cache_fail_open_and_ttl_guard(monkeypatch):
+    from common.cache import reset_cache_state
+
     def boom(*args, **kwargs):
         raise ConnectionError('redis://secret@internal:6379 down')
 
     monkeypatch.setattr(cache, 'get', boom)
     monkeypatch.setattr(cache, 'set', boom)
-    assert safe_cache_get('wp:v1:test', default='fallback') == 'fallback'
-    assert safe_cache_set('wp:v1:test', {'ok': True}, ttl=30) is False
+    try:
+        assert safe_cache_get('wp:v1:test', default='fallback') == 'fallback'
+        assert safe_cache_set('wp:v1:test', {'ok': True}, ttl=30) is False
 
-    with pytest.raises(ValueError):
-        safe_cache_set('wp:v1:immortal', 'nope', ttl=0)
-    with pytest.raises(ValueError):
-        safe_cache_set('wp:v1:immortal', 'nope', ttl=None)
+        with pytest.raises(ValueError):
+            safe_cache_set('wp:v1:immortal', 'nope', ttl=0)
+        with pytest.raises(ValueError):
+            safe_cache_set('wp:v1:immortal', 'nope', ttl=None)
+    finally:
+        reset_cache_state()
 
 
 def test_scope_fingerprint_and_namespace_version_isolation():

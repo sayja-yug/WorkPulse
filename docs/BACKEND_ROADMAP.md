@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**23 open tasks across 8 phases.** Phases 1–3 are complete. Phase 4 has tasks 4.01–4.03 complete and 1 open task. Phases 5–8 have not started.
+**22 open tasks across 8 phases.** Phases 1–4 are complete. Phases 5–8 have not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -9,18 +9,18 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
 | 2. API and business rules | 0 | Complete (gate review) | All 15 closing checks (2.10–2.24) + full regression suite passed |
 | 3. Database performance | 0 | Complete | Tasks 3.01–3.06 complete (PG 18.6 baseline, batching, bounded reads, indexes, connection budget & query limits) |
-| 4. Caching | 1 | Open | Tasks 4.01–4.03 complete; 4.04 remaining |
+| 4. Caching | 0 | Complete | Tasks 4.01–4.04 complete (classification, two-process Redis isolation, `on_commit` invalidation, stampede/outage recovery) |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **23** | | **1 in Phase 4 and 22 in Phases 5–8** |
+| **Total** | **22** | | **Phases 5–8 remaining** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **4.04**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **5.01**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -72,7 +72,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 - [x] **4.01** Classify reads using the Phase 3 results. List safe candidates, freshness limits and exclusions for payroll, bank data, credentials and other sensitive reads. Evidence: [PHASE_4_CACHE_CLASSIFICATION.md](PHASE_4_CACHE_CLASSIFICATION.md) maps Phase 3 baseline routes and existing cache hooks (`wp:public_businesses`, `user_perms:*`) into safe candidates with tenant/scope keys and TTLs, deferred summary reads, strict exclusions (payroll, bank/PII, credentials, settings, live attendance/approvals, cashbook), and mandatory isolation/invalidation/fail-open rules for 4.02–4.04.
 - [x] **4.02** Verify shared Redis behavior locally. Two application processes reuse authorized lookup results without sharing company, branch, role or user-specific data across access boundaries. Evidence: added tenant/scope-safe fail-open cache helpers in `common/cache.py`, loopback-only `config/settings/testing_redis.py`, and `PermissionService.get_cached_permissions()` (`CACHE_TTL=60`, superusers uncached); `tests/test_shared_redis_cache.py` runs two separate OS Django processes against an ephemeral loopback TCP RESP2 server using `django.core.cache.backends.redis.RedisCache` (`redis-py`) and verifies 6/6 cross-process hits (`0` SQL queries on permission reads) with zero leaks across companies, branches, roles, and users (**8/8** passing with `test_company_setup.py`).
 - [x] **4.03** Invalidate on committed changes. Membership, role, branch, shift and settings updates refresh the correct browser and server entries while rolled-back writes retain valid results. Evidence: added `transaction.on_commit()` invalidation signals in `apps/accounts/signals.py` for `BusinessMembership`, `UserRole`, `Role` (incl. `Role.permissions` M2M), `Branch`, `Department`, `Designation`, `Shift`, and `Business`; added O(1) global/per-business version tokens in `common/cache.py` and `PermissionService.permissions_cache_key()`; wrapped `BusinessViewSet.create()` `wp:public_businesses` delete in `transaction.on_commit()`; verified **14/14** backend tests (`test_cache_invalidation.py`, `test_company_setup.py`, `test_invitations.py`, `test_holidays_scope.py`) and **2/2** frontend browser-cache tests (`lookupCache.test.js`).
-- [ ] **4.04** Test expiry and failure recovery. Concurrent misses, outages and reconnection produce bounded database work, correct fallbacks and measurable cache hit and miss rates.
+- [x] **4.04** Test expiry and failure recovery. Concurrent misses, outages and reconnection produce bounded database work, correct fallbacks and measurable cache hit and miss rates. Evidence: added thread-safe hit/miss/error/coalesced/fallback/circuit_skips metrics (`cache_metrics_snapshot()`), per-key single-flight miss coalescing, and cooldown-based half-open circuit breaker (`RETRY_COOLDOWN_SECONDS=5.0`) in `common/cache.py`; `tests/test_cache_recovery.py` proves TTL expiry reload, 10 concurrent misses coalescing to 1 loader call (`hit_rate=0.9`), outage fast-fail fallback, and post-cooldown recovery; full Phase 4 cache suite passed (**11/11** across `test_cache_recovery.py`, `test_shared_redis_cache.py`, and `test_cache_invalidation.py`).
 
 ## Phase 5 — Background work
 

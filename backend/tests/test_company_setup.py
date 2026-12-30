@@ -41,16 +41,18 @@ class CompanySetupTests(SimpleTestCase):
         memberships.assert_called_with(user=self.user, business_id=company, is_active=True, business__is_active=True)
         self.assertFalse(self.allowed('toggle_status'))
 
+    @patch('apps.businesses.views.transaction.on_commit', side_effect=lambda fn: fn())
     @patch('apps.businesses.views.cache.delete')
     @patch('apps.businesses.views.BusinessSerializer')
     @patch('apps.businesses.views.BusinessService.create_business_with_owner')
-    def test_creator_owns_company_and_directory_refreshes(self, create, output, invalidate):
+    def test_creator_owns_company_and_directory_refreshes(self, create, output, invalidate, on_commit):
         self.request.data = {'name': 'Operations'}
         view = BusinessViewSet()
         view.get_serializer = Mock(return_value=Mock(validated_data=self.request.data))
         output.return_value.data = {'id': 'new'}
-        response = view.create(self.request)
+        response = view.create.__wrapped__(view, self.request)
         create.assert_called_once_with(user=self.user, validated_data=self.request.data)
+        on_commit.assert_called_once()
         invalidate.assert_called_once_with('wp:public_businesses')
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data['data']['id'], 'new')

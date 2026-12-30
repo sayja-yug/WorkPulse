@@ -20,8 +20,10 @@ class PermissionService:
 
     @classmethod
     def permissions_cache_key(cls, user_id, business_id):
-        from common.cache import build_cache_key
-        return build_cache_key('perms', business_id=business_id, u=user_id)
+        from common.cache import build_cache_key, get_global_version, get_namespace_version
+        bv = get_namespace_version('perms', business_id)
+        gv = get_global_version('perms_global')
+        return build_cache_key('perms', business_id=business_id, u=user_id, bv=bv, gv=gv)
 
     @classmethod
     def get_cached_permissions(cls, user, business):

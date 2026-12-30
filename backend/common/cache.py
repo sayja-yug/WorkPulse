@@ -123,6 +123,37 @@ def bump_namespace_on_commit(namespace, business_id):
     transaction.on_commit(lambda: bump_namespace_version(namespace, business_id))
 
 
+def global_version_key(namespace):
+    return build_cache_key('gver', ns=namespace)
+
+
+def get_global_version(namespace):
+    key = global_version_key(namespace)
+    val = safe_cache_get(key, None)
+    if val is None:
+        val = 1
+        safe_cache_set(key, val, ttl=86400)
+    return int(val)
+
+
+def bump_global_version(namespace):
+    """O(1) global namespace invalidation (e.g., system-wide Role definitions)."""
+    key = global_version_key(namespace)
+    try:
+        try:
+            return cache.incr(key)
+        except ValueError:
+            cache.set(key, 2, timeout=86400)
+            return 2
+    except Exception as exc:
+        logger.warning('Global cache version bump failed (%s).', exc.__class__.__name__)
+        return None
+
+
+def bump_global_on_commit(namespace):
+    transaction.on_commit(lambda: bump_global_version(namespace))
+
+
 def get_or_set_cached(key, ttl, loader):
     """Return `(value, hit)` using safe fail-open cache access."""
     sentinel = object()

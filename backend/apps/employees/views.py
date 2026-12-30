@@ -214,9 +214,12 @@ class EmployeeViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelVi
 
     @action(detail=True, methods=['get'])
     def history(self, request, pk=None):
+        from common.pagination import optional_data_page
+
         employee = self.get_object()
-        history = employee.history.all()
-        return Response({'success': True, 'data': EmploymentHistorySerializer(history, many=True).data})
+        rows = employee.history.order_by('-effective_date', '-created_at', 'pk')
+        page, extra = optional_data_page(request, rows)
+        return Response({'success': True, 'data': EmploymentHistorySerializer(page, many=True).data, **extra})
 
     @action(detail=False, methods=['get'], url_path='metadata')
     def metadata(self, request):

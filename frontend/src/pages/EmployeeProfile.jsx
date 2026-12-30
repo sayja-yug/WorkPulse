@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../api/client';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotification } from '../context/NotificationContext';
+import { useRecordPage } from '../hooks/usePayrollPage';
 import {
   ArrowLeft,
   Briefcase,
@@ -16,14 +17,16 @@ import {
   Pencil,
   UserMinus,
   LayoutDashboard,
-
 } from 'lucide-react';
 import { OnboardingProgress } from '../components/employees/OnboardingProgress';
 import { Modal } from '../components/ui/Modal';
 import { Loader } from '../components/ui/Loader';
 import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Pagination } from '../components/ui/Pagination';
 import { formatDate, formatINR, getAgeInfo } from '../utils/formatters';
 import { AttendancePanel } from '../components/AttendancePanel';
+
 const profileFields = [
   ['first_name', 'First name', 'text'], ['last_name', 'Last name', 'text'], ['email', 'Email', 'email'],
   ['phone', 'Phone', 'tel'], ['joining_date', 'Joining date', 'date'], ['date_of_birth', 'Date of birth', 'date'],
@@ -52,9 +55,30 @@ function InformationCard({ title, rows }) {
   );
 }
 
+function TabError({ forbidden, label, onRetry }) {
+  return (
+    <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-800 flex flex-wrap items-center justify-between gap-2">
+      <span>{forbidden ? `You do not have permission to view ${label}.` : `Could not load ${label}. Please try again.`}</span>
+      {!forbidden && (
+        <Button variant="outline" size="xs" onClick={onRetry}>Retry</Button>
+      )}
+    </div>
+  );
+}
 
-export const EmployeeProfile = () => {
-  const { id } = useParams();
+function PagedList({ page, label, emptyText, renderItem }) {
+  if (page.loading) return <Loader message={`Loading ${label}...`} />;
+  if (page.error) return <TabError forbidden={page.forbidden} label={label} onRetry={page.refresh} />;
+  if (!page.rows.length) return <p className="text-xs text-zinc-500">{emptyText}</p>;
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2 text-xs">{page.rows.map(renderItem)}</div>
+      {page.pagination && <Pagination {...page.pagination} />}
+    </div>
+  );
+}
+
+function EmployeeProfileContent({ id }) {
   const { hasPermission } = usePermissions();
   const canEdit = hasPermission('employee.update');
   const canChangeStatus = hasPermission('employee.deactivate');
@@ -62,81 +86,77 @@ export const EmployeeProfile = () => {
 
   const [activeTab, setActiveTab] = useState('overview');
   const [employee, setEmployee] = useState(null);
-  const [shifts, setShifts] = useState([]);
-  const [leaves, setLeaves] = useState([]);
-  const [earnings, setEarnings] = useState(null);
-  const [payslips, setPayslips] = useState([]);
-  const [advances, setAdvances] = useState([]);
-  const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tabLoading, setTabLoading] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [earnings, setEarnings] = useState(null);
+  const [earningsLoading, setEarningsLoading] = useState(false);
+  const [earningsError, setEarningsError] = useState(false);
+  const [earningsReload, setEarningsReload] = useState(0);
 
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState(/** @type {Record<string, string | number>} */ ({}));
   const [saving, setSaving] = useState(false);
 
-  const fetchEmployee = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get(`/employees/${id}/`);
-      const emp = res.data?.data || res.data;
-      setEmployee(emp);
-    } catch (err) {
-      setEmployee(null);
-      console.error('Failed to load employee profile', err);
-    } finally {
-      setLoading(false);
+  const encodedId = encodeURIComponent(id || '');
+  const fetchEmployee = useCallback(() => setReloadKey(n => n + 1), []);
+
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setEmployee(null);
+    setLoadError(null);
+    api.get(`/employees/${encodedId}/`, { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setEmployee(res.data?.data || res.data);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setEmployee(null);
+        setLoadError(err.response?.status === 404 ? 'not_found' : err.response?.status === 403 ? 'forbidden' : 'error');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [id, encodedId, reloadKey]);
+
+  const ready = Boolean(id && employee);
+  const shiftsPage = useRecordPage(`/shifts/assignments/?employee=${encodedId}`, ready && activeTab === 'shifts');
+  const leavePage = useRecordPage(`/leaves/requests/?employee=${encodedId}`, ready && activeTab === 'leave');
+  const payslipsPage = useRecordPage(`/payroll/payslips/?employee=${encodedId}`, ready && activeTab === 'salary');
+  const advancesPage = useRecordPage(`/advances/?employee=${encodedId}`, ready && activeTab === 'advances');
+  const historyPage = useRecordPage(`/employees/${encodedId}/history/`, ready && activeTab === 'history');
+
+  useEffect(() => {
+    if (!ready || activeTab !== 'salary' || employee?.salary_type !== 'HOURLY') {
+      setEarnings(null);
+      setEarningsError(false);
+      setEarningsLoading(false);
+      return;
     }
-  };
-
-  useEffect(() => {
-    fetchEmployee();
-  }, [id]);
-
-  // Fetch tab-specific data lazily when tab changes
-  useEffect(() => {
-    if (!id || activeTab === 'attendance') return;
-    const fetchTab = async () => {
-      setTabLoading(true);
-      try {
-        if (activeTab === 'shifts') {
-          const res = await api.get('/shifts/assignments/', { params: { employee: id } });
-          const d = res.data?.data || res.data?.results || [];
-          setShifts(Array.isArray(d) ? d : []);
-        } else if (activeTab === 'leave') {
-          const res = await api.get('/leaves/requests/', { params: { employee: id } });
-          const d = res.data?.data || res.data?.results || [];
-          setLeaves(Array.isArray(d) ? d : []);
-        } else if (activeTab === 'salary') {
-          setEarnings(null);
-          setPayslips([]);
-          const params = { employee: id };
-          const [res, preview] = await Promise.all([
-            api.get('/payroll/payslips/', { params }),
-            employee?.salary_type === 'HOURLY'
-              ? api.get('/payroll/payslips/hourly-earnings/', { params }).catch(() => null)
-              : null,
-          ]);
-          setEarnings(preview?.data?.data ?? preview?.data);
-          const d = res.data?.data || res.data?.results || [];
-          setPayslips(Array.isArray(d) ? d : []);
-        } else if (activeTab === 'advances') {
-          const res = await api.get('/advances/', { params: { employee: id } });
-          const d = res.data?.data || res.data?.results || [];
-          setAdvances(Array.isArray(d) ? d : []);
-        } else if (activeTab === 'history') {
-          const res = await api.get(`/employees/${id}/history/`);
-          const d = res.data?.data || res.data?.results || [];
-          setHistory(Array.isArray(d) ? d : []);
-        }
-      } catch (err) {
-        console.error('Tab fetch failed', err);
-      } finally {
-        setTabLoading(false);
-      }
-    };
-    fetchTab();
-  }, [activeTab, id, employee?.salary_type, employee?.base_salary]);
+    const controller = new AbortController();
+    setEarnings(null);
+    setEarningsError(false);
+    setEarningsLoading(true);
+    api.get('/payroll/payslips/hourly-earnings/', { params: { employee: id }, signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setEarnings(res.data?.data ?? res.data);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setEarnings(null);
+        setEarningsError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setEarningsLoading(false);
+      });
+    return () => controller.abort();
+  }, [ready, activeTab, id, employee?.salary_type, employee?.base_salary, earningsReload]);
 
   const handleToggleStatus = async () => {
     const isActivating = ['INACTIVE', 'TERMINATED', 'ABSCONDING'].includes(employee.status);
@@ -151,7 +171,7 @@ export const EmployeeProfile = () => {
     if (!confirmed) return;
 
     try {
-      await api.post(`/employees/${id}/${endpoint}/`);
+      await api.post(`/employees/${encodedId}/${endpoint}/`);
       toast.success(`${empName} has been ${isActivating ? 'activated' : 'deactivated'}.`);
       fetchEmployee();
     } catch (err) {
@@ -178,9 +198,9 @@ export const EmployeeProfile = () => {
         ([key, value]) => value !== (employee[key] ?? '')
       ));
       if (payload.date_of_birth === '') payload.date_of_birth = null;
-      await api.patch(`/employees/${id}/`, payload);
+      await api.patch(`/employees/${encodedId}/`, payload);
       setEditing(false);
-      await fetchEmployee();
+      fetchEmployee();
       toast.success('Employee updated.');
     } catch (err) {
       toast.error(err.response?.data?.error?.message || 'Failed to update employee');
@@ -197,11 +217,22 @@ export const EmployeeProfile = () => {
   if (loading) return <Loader message="Loading Employee Profile..." />;
   if (!employee) {
     return (
-      <div className="p-8 text-center">
-        <p className="text-sm text-zinc-600 ">Employee not found.</p>
-        <Link to="/employees" className="text-xs text-zinc-900  hover:underline font-semibold mt-2 inline-block">
-          &larr; Back to Employee List
-        </Link>
+      <div className="p-8 text-center space-y-3">
+        <p role="alert" className="text-sm text-zinc-700">
+          {loadError === 'not_found'
+            ? 'Employee not found.'
+            : loadError === 'forbidden'
+            ? 'You do not have permission to view this employee.'
+            : 'Could not load employee profile.'}
+        </p>
+        <div className="flex items-center justify-center gap-3">
+          {loadError === 'error' && (
+            <Button variant="outline" size="xs" onClick={fetchEmployee}>Retry</Button>
+          )}
+          <Link to="/employees" className="text-xs text-zinc-900 hover:underline font-semibold inline-block">
+            &larr; Back to Employee List
+          </Link>
+        </div>
       </div>
     );
   }
@@ -250,7 +281,6 @@ export const EmployeeProfile = () => {
           </div>
         </div>
 
-        {/* Profile Header Actions */}
         <div className="flex items-center gap-2">
           {canEdit && (
             <button type="button" onClick={openEditor} className="inline-flex items-center gap-2 px-4 py-2 bg-zinc-950 text-white rounded-lg text-sm font-semibold">
@@ -280,11 +310,8 @@ export const EmployeeProfile = () => {
         ))}
       </div>
 
-      {/* Tab Content */}
       <div className={activeTab === 'overview' ? '' : 'bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-6 overflow-x-auto'}>
-        {tabLoading ? (
-          <Loader message="Loading tab data..." />
-        ) : activeTab === 'overview' ? (
+        {activeTab === 'overview' ? (
           <div className="space-y-4">
             <InformationCard title="Basic Information" rows={[
               ['Employee code', employee.employee_code], ['Email', employee.email], ['Phone', employee.phone],
@@ -328,33 +355,41 @@ export const EmployeeProfile = () => {
             <div><p className="text-slate-400 font-bold text-[10px] uppercase">Field Staff</p><p className="font-semibold mt-1">{employee.is_field_employee ? 'Yes' : 'No'}</p></div>
           </div>
         ) : activeTab === 'attendance' ? (
-          <AttendancePanel key={id} employee={id} />
+          <AttendancePanel employee={id} />
         ) : activeTab === 'shifts' ? (
-          shifts.length === 0 ? <p className="text-xs text-zinc-500">No shift assignments recorded.</p> : (
-            <div className="space-y-2 text-xs">{shifts.map((s) => (
-              <div key={s.id} className="p-3 bg-zinc-50  rounded-lg flex justify-between border border-zinc-200 ">
-                <span className="font-semibold text-zinc-900 ">{s.shift_name || 'Assigned Shift'}</span>
+          <PagedList
+            page={shiftsPage}
+            label="shift assignments"
+            emptyText="No shift assignments recorded."
+            renderItem={(s) => (
+              <div key={s.id} className="p-3 bg-zinc-50 rounded-lg flex justify-between border border-zinc-200">
+                <span className="font-semibold text-zinc-900">{s.shift_name || 'Assigned Shift'}</span>
                 <span className="text-zinc-500">Effective: {formatDate(s.effective_from)}</span>
               </div>
-            ))}</div>
-          )
+            )}
+          />
         ) : activeTab === 'leave' ? (
-          leaves.length === 0 ? <p className="text-xs text-zinc-500">No leave requests found.</p> : (
-            <div className="space-y-2 text-xs">{leaves.map((l) => (
-              <div key={l.id} className="p-3 bg-zinc-50  rounded-lg flex justify-between border border-zinc-200 ">
-                <span><strong className="text-zinc-900 ">{l.leave_type_name || 'Leave'}</strong> ({formatDate(l.start_date)} - {formatDate(l.end_date)})</span>
+          <PagedList
+            page={leavePage}
+            label="leave requests"
+            emptyText="No leave requests found."
+            renderItem={(l) => (
+              <div key={l.id} className="p-3 bg-zinc-50 rounded-lg flex justify-between border border-zinc-200">
+                <span><strong className="text-zinc-900">{l.leave_type_name || 'Leave'}</strong> ({formatDate(l.start_date)} - {formatDate(l.end_date)})</span>
                 <Badge variant={l.status === 'APPROVED' ? 'default' : 'neutral'}>{l.status}</Badge>
               </div>
-            ))}</div>
-          )
+            )}
+          />
         ) : activeTab === 'salary' ? (
           <div className="space-y-4">
             {employee.salary_type === 'HOURLY' && (
               <section className="space-y-2 text-sm">
                 <h3 className="font-semibold">Estimated monthly earnings</h3>
-                {!earnings ? <p>Could not load earnings.</p>
+                {earningsLoading ? <Loader message="Loading earnings..." />
+                  : earningsError ? <TabError forbidden={false} label="estimated earnings" onRetry={() => setEarningsReload(n => n + 1)} />
+                  : !earnings ? null
                   : earnings.missing_rate ? <p>Set the employee’s hourly rate to calculate earnings.</p>
-                  : !earnings.months.length ? <p>No attendance recorded yet.</p>
+                  : !earnings.months?.length ? <p>No attendance recorded yet.</p>
                   : <>
                     <p className="text-xs text-zinc-500">Based on the current rate of {formatINR(earnings.rate)}/hr, before deductions.</p>
                     {earnings.months.map(m => (
@@ -369,41 +404,53 @@ export const EmployeeProfile = () => {
                   </>}
               </section>
             )}
-            <h3 className="text-sm font-semibold">Issued payslips</h3>
-            {payslips.length === 0 ? <p className="text-xs text-zinc-500">No payslips generated yet.</p> : (
-            <div className="space-y-2 text-xs">{payslips.map((p) => (
-              <div key={p.id} className="p-3 bg-zinc-50  rounded-lg flex justify-between border border-zinc-200 ">
-                <span className="font-semibold text-zinc-900 ">{p.period_display || p.payslip_number}</span>
-                <span className="font-bold text-zinc-900 ">{formatINR(p.net_salary || 0)}</span>
-              </div>
-            ))}</div>
-          )}
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold">Issued payslips</h3>
+              <PagedList
+                page={payslipsPage}
+                label="payslips"
+                emptyText="No payslips generated yet."
+                renderItem={(p) => (
+                  <div key={p.id} className="p-3 bg-zinc-50 rounded-lg flex justify-between border border-zinc-200">
+                    <span className="font-semibold text-zinc-900">{p.period_display || p.payslip_number}</span>
+                    <span className="font-bold text-zinc-900">{formatINR(p.net_salary || 0)}</span>
+                  </div>
+                )}
+              />
+            </div>
           </div>
         ) : activeTab === 'advances' ? (
-          advances.length === 0 ? <p className="text-xs text-zinc-500">No salary advances or loans.</p> : (
-            <div className="space-y-2 text-xs">{advances.map((adv) => (
-              <div key={adv.id} className="p-3 bg-zinc-50  rounded-lg flex justify-between border border-zinc-200 ">
-                <span className="text-zinc-900 ">{adv.reason || 'Advance'} — {formatINR(adv.amount)}</span>
+          <PagedList
+            page={advancesPage}
+            label="advances"
+            emptyText="No salary advances or loans."
+            renderItem={(adv) => (
+              <div key={adv.id} className="p-3 bg-zinc-50 rounded-lg flex justify-between border border-zinc-200">
+                <span className="text-zinc-900">{adv.reason || 'Advance'} — {formatINR(adv.amount)}</span>
                 <Badge variant="neutral">{adv.status}</Badge>
               </div>
-            ))}</div>
-          )
+            )}
+          />
         ) : activeTab === 'documents' ? (
           <div className="grid grid-cols-2 gap-4 text-xs">
-            <div className="p-3 bg-zinc-50  rounded-lg border border-zinc-200 "><p className="text-[10px] font-bold text-zinc-400 uppercase">PAN Number</p><p className="font-mono font-semibold mt-1 text-zinc-900 ">{employee.pan_number || 'Not provided'}</p></div>
-            <div className="p-3 bg-zinc-50  rounded-lg border border-zinc-200 "><p className="text-[10px] font-bold text-zinc-400 uppercase">Aadhaar Number</p><p className="font-mono font-semibold mt-1 text-zinc-900 ">{employee.aadhaar_number || 'Not provided'}</p></div>
+            <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-200"><p className="text-[10px] font-bold text-zinc-400 uppercase">PAN Number</p><p className="font-mono font-semibold mt-1 text-zinc-900">{employee.pan_number || 'Not provided'}</p></div>
+            <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-200"><p className="text-[10px] font-bold text-zinc-400 uppercase">Aadhaar Number</p><p className="font-mono font-semibold mt-1 text-zinc-900">{employee.aadhaar_number || 'Not provided'}</p></div>
           </div>
         ) : activeTab === 'history' ? (
-          history.length === 0 ? <p className="text-xs text-zinc-500">No employment history entries.</p> : (
-            <div className="space-y-2 text-xs">{history.map((h) => (
-              <div key={h.id} className="p-3 bg-zinc-50  rounded-lg flex justify-between border border-zinc-200 ">
-                <div><p className="font-bold text-zinc-900 ">{h.change_type}</p><p className="text-zinc-500">{h.notes}</p></div>
+          <PagedList
+            page={historyPage}
+            label="employment history"
+            emptyText="No employment history entries."
+            renderItem={(h) => (
+              <div key={h.id} className="p-3 bg-zinc-50 rounded-lg flex justify-between border border-zinc-200">
+                <div><p className="font-bold text-zinc-900">{h.change_type}</p><p className="text-zinc-500">{h.notes}</p></div>
                 <span className="text-zinc-400">{formatDate(h.effective_date)}</span>
               </div>
-            ))}</div>
-          )
+            )}
+          />
         ) : null}
       </div>
+
       {canEdit && (
         <Modal isOpen={editing} onClose={() => setEditing(false)} title="Edit employee">
           <form onSubmit={handleSaveEdit} className="space-y-5">
@@ -434,4 +481,9 @@ export const EmployeeProfile = () => {
       )}
     </div>
   );
+}
+
+export const EmployeeProfile = () => {
+  const { id } = useParams();
+  return <EmployeeProfileContent key={id} id={id} />;
 };

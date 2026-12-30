@@ -238,17 +238,15 @@ class PayslipViewSet(PrivateResponseMixin, viewsets.ReadOnlyModelViewSet):
         ).prefetch_related('payroll_item__components').order_by('-generated_at', 'pk')
 
 
-class SalaryPaymentViewSet(PrivateResponseMixin, CompanyPayrollMixin, viewsets.ModelViewSet):
+class SalaryPaymentViewSet(PrivateResponseMixin, CompanyPayrollMixin, viewsets.ReadOnlyModelViewSet):
+    """Read-only payment register. All settlements must use payroll run disbursement."""
     serializer_class = SalaryPaymentSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission]
-    permission_map = {'read': ['payroll.view'], 'write': ['payroll.approve'], 'approve': ['payroll.approve'], 'disburse': ['payroll.approve']}
+    permission_map = {'read': ['payroll.view'], 'write': ['payroll.approve']}
 
     def get_queryset(self):
         business = getattr(self.request, 'business', None)
         return SalaryPayment.objects.filter(
             payroll_item__payroll_run__business=business, employee__business=business,
             employee_id=F('payroll_item__employee_id')).select_related('employee').order_by('-payment_date', 'pk')
-
-    def perform_create(self, serializer):
-        serializer.save(paid_by=self.request.user)
 

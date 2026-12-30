@@ -205,10 +205,11 @@ def test_payment_and_structure_foreign_keys_are_scoped(workspace):
                                     period_start=date(2025, 1, 1), period_end=date(2025, 1, 31))
     item = PayrollItem.objects.create(employee=a, payroll_run=run, net_salary=400)
     payments = '/api/v1/payroll/payments/'
+    # Direct payment writes are disabled; all settlements go through run disbursement (task 2.20).
     for employee in [outsider, b]:
         response = client.post(payments, {'payroll_item': item.pk, 'employee': employee.pk,
                                           'amount': 400, 'payment_date': '2025-02-02'})
-        assert response.status_code == 400
+        assert response.status_code == 405
     SalaryPayment.objects.create(employee=a, payroll_item=item, amount=400, payment_date=date(2025, 2, 1),
                                  status='FAILED')
     assert client.post(f'{RUNS}{run.pk}/disburse/').status_code == 400

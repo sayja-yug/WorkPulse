@@ -198,10 +198,15 @@ class SalaryPaymentSerializer(serializers.ModelSerializer):
         employee = attrs.get('employee', getattr(self.instance, 'employee', None))
         if item and employee and item.employee_id != employee.pk:
             raise serializers.ValidationError({'employee': 'Select the employee on the payroll item.'})
+        if item and self.instance is None:
+            if item.payroll_run.status != PayrollRun.Status.APPROVED:
+                raise serializers.ValidationError({'payroll_item': 'Approve the payroll run before recording payment.'})
+            if SalaryPayment.objects.filter(payroll_item=item).exists():
+                raise serializers.ValidationError({'payroll_item': 'A payment already exists for this payroll item.'})
         return attrs
 
     class Meta:
         model = SalaryPayment
         fields = '__all__'
-        read_only_fields = ['id', 'paid_by', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'amount', 'status', 'paid_by', 'created_at', 'updated_at']
 

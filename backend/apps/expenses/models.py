@@ -68,6 +68,12 @@ class Expense(TenantModel):
     class Meta:
         db_table = 'expenses'
         ordering = ['-date', '-created_at']
+        indexes = [
+            models.Index(
+                fields=['business', 'status', '-date'],
+                name='expense_biz_status_date_idx',
+            ),
+        ]
 
 
 class CashTransaction(TenantModel):
@@ -96,4 +102,10 @@ class CashTransaction(TenantModel):
     class Meta:
         db_table = 'cash_transactions'
         ordering = ['-date', '-created_at']
+        indexes = [
+            models.Index(
+                fields=['business', '-date', '-created_at'],
+                name='cash_tx_biz_date_crt_idx',
+            ),
+        ]
 

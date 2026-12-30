@@ -70,7 +70,6 @@ class AttendanceRecord(TenantModel):
         ]
         indexes = [
             models.Index(fields=['business', 'date']),
-            models.Index(fields=['employee', 'date']),
             models.Index(fields=['business', 'employee', 'date']),
         ]
 

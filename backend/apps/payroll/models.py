@@ -78,6 +78,12 @@ class EmployeeSalaryStructure(BaseModel):
     class Meta:
         db_table = 'employee_salary_structures'
         ordering = ['-effective_from']
+        indexes = [
+            models.Index(
+                fields=['business', 'employee', '-effective_from', '-created_at', '-id'],
+                name='emp_sal_biz_emp_eff_idx',
+            ),
+        ]
 
 
 class PayrollRun(TenantModel):
@@ -120,6 +126,12 @@ class PayrollRun(TenantModel):
     class Meta:
         db_table = 'payroll_runs'
         ordering = ['-period_start']
+        indexes = [
+            models.Index(
+                fields=['business', '-period_start'],
+                name='payroll_run_biz_start_idx',
+            ),
+        ]
 
 
 class PayrollItem(BaseModel):

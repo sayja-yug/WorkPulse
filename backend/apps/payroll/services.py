@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery, Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from apps.attendance.scope import business_zone
@@ -10,7 +10,7 @@ from apps.notifications.services import notify_employee
 from apps.employees.models import Employee
 from apps.attendance.models import AttendanceCorrection, AttendanceRecord
 from apps.attendance.services import AttendanceService
-from apps.advances.models import Advance
+from apps.advances.models import Advance, Loan, LoanRepayment
 from apps.leaves.models import LeaveRequest
 from .models import (
     PayrollRun,
@@ -208,6 +208,54 @@ class PayrollService:
         return {pk: cls.due_installments(entries, end) for pk, entries in schedule.items()}
 
     @classmethod
+    def loan_schedule(cls, business, employee_ids, start, end, *, lock=False):
+        """Return scheduled principal installments for active loans not yet recovered in [start, end]."""
+        loans = Loan.objects.filter(
+            business=business, employee_id__in=employee_ids, status=Loan.Status.ACTIVE,
+        ).order_by('employee_id', 'disbursed_at', 'created_at', 'pk')
+        if lock:
+            loans = loans.select_for_update()
+        loan_list = list(loans)
+        if not loan_list:
+            return defaultdict(list)
+
+        loan_ids = [loan.pk for loan in loan_list]
+        repaid_by_loan = dict(
+            LoanRepayment.objects.filter(loan_id__in=loan_ids)
+            .values('loan_id')
+            .annotate(total=Sum('principal'))
+            .values_list('loan_id', 'total')
+        )
+        recovered_in_period = set(
+            LoanRepayment.objects.filter(
+                loan_id__in=loan_ids,
+                is_from_salary=True,
+                payment_date__range=(start, end),
+            ).values_list('loan_id', flat=True)
+        )
+        zone = business_zone(business)
+        schedule = defaultdict(list)
+        for loan in loan_list:
+            if loan.pk in recovered_in_period:
+                continue
+            disbursed = timezone.localdate(loan.disbursed_at, zone) if loan.disbursed_at else date.min
+            if disbursed > end:
+                continue
+            repaid = repaid_by_loan.get(loan.pk) or Decimal('0.00')
+            outstanding = max(Decimal('0.00'), cls.round_money(loan.amount - repaid))
+            if outstanding <= Decimal('0.00'):
+                continue
+            installment = min(cls.round_money(loan.emi_amount), outstanding)
+            if installment > Decimal('0.00'):
+                schedule[loan.employee_id].append((installment, outstanding, loan))
+        return schedule
+
+    @classmethod
+    def loan_deductions(cls, business, employee_ids, start, end):
+        schedule = cls.loan_schedule(business, employee_ids, start, end)
+        return {pk: sum((inst for inst, _, _ in entries), Decimal('0.00')) for pk, entries in schedule.items()}
+
+    @classmethod
     def generate_unique_payslip_number(cls, business, payroll_run, employee, index):
         year_month = payroll_run.period_start.strftime('%Y%m')
         biz_slug = getattr(business, 'slug', '') or 'WP'
@@ -312,6 +360,9 @@ class PayrollService:
             half_days[employee_id][day] = paid
 
         advance_totals = cls.advance_deductions(business, employees.values('pk'), payroll_run.period_end)
+        loan_totals = cls.loan_deductions(
+            business, employees.values('pk'), payroll_run.period_start, payroll_run.period_end,
+        )
         period_records = AttendanceRecord.objects.filter(
             business=business, date__range=(payroll_run.period_start, payroll_run.period_end)
         ).only('employee_id', 'date', 'status', 'source', 'working_hours', 'check_in', 'check_out').order_by()
@@ -448,12 +499,17 @@ class PayrollService:
                 chargeable = unpaid_leave_days - unpaid_halves if salary_type == 'DAILY' else unpaid_leave_days
                 unpaid_leave_deduction = cls.round_money(chargeable * daily_rate)
 
-            # 5. Advance / Loan deduction
+            # 5. Advance deduction and separate Loan EMI repayment
             payable = max(Decimal('0'), gross_salary - pf_deduction - tax_deduction
                           - shortfall_deduction - unpaid_leave_deduction)
             advance_deduction = min(advance_totals.get(emp.pk, Decimal('0.00')), payable)
+            loan_payable = max(Decimal('0.00'), payable - advance_deduction)
+            loan_deduction = min(loan_totals.get(emp.pk, Decimal('0.00')), loan_payable)
 
-            total_emp_deductions = cls.round_money(pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction + advance_deduction)
+            total_emp_deductions = cls.round_money(
+                pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction
+                + advance_deduction + loan_deduction
+            )
             net_salary = max(Decimal('0.00'), cls.round_money(gross_salary - total_emp_deductions))
 
             item = PayrollItem(
@@ -467,6 +523,7 @@ class PayrollService:
                 total_deductions=total_emp_deductions,
                 net_salary=net_salary,
                 advance_deduction=advance_deduction,
+                loan_deduction=loan_deduction,
                 status=PayrollItem.Status.CALCULATED
             )
 
@@ -543,6 +600,15 @@ class PayrollService:
                     calculation_details={'advance_deduction': float(advance_deduction)}
                 )
 
+            if loan_deduction > Decimal('0.00'):
+                add_component(
+                    payroll_item=item,
+                    component_name='Loan EMI Repayment',
+                    component_type=SalaryComponent.Type.DEDUCTION,
+                    amount=loan_deduction,
+                    calculation_details={'loan_deduction': float(loan_deduction)}
+                )
+
             total_gross += gross_salary
             total_deductions += total_emp_deductions
             total_net += net_salary
@@ -611,6 +677,48 @@ class PayrollService:
                 raise ValidationError('Advance balances have changed. Recalculate the payroll before approving.')
         Advance.objects.bulk_update(updated, ['remaining_balance', 'status', 'deduction_start_month', 'updated_at'],
                                     batch_size=200)
+
+        # Reconcile scheduled loan repayments separately from advances.
+        loan_recoveries = list(payroll_run.items.filter(loan_deduction__gt=0))
+        if loan_recoveries:
+            l_schedule = cls.loan_schedule(
+                payroll_run.business,
+                [item.employee_id for item in loan_recoveries],
+                payroll_run.period_start,
+                payroll_run.period_end,
+                lock=True,
+            )
+            repayments = []
+            closed_loans = []
+            now = timezone.now()
+            for item in loan_recoveries:
+                remaining = item.loan_deduction
+                for installment, outstanding, loan in l_schedule[item.employee_id]:
+                    if remaining <= Decimal('0.00'):
+                        break
+                    debit = min(remaining, installment)
+                    remaining -= debit
+                    new_balance = cls.round_money(outstanding - debit)
+                    repayments.append(LoanRepayment(
+                        loan=loan,
+                        amount=debit,
+                        payment_date=end,
+                        payment_mode='Salary Deduction',
+                        principal=debit,
+                        interest=Decimal('0.00'),
+                        remaining_balance=new_balance,
+                        is_from_salary=True,
+                    ))
+                    if new_balance <= Decimal('0.00'):
+                        loan.status = Loan.Status.CLOSED
+                        loan.closed_at = now
+                        loan.updated_at = now
+                        closed_loans.append(loan)
+                if remaining > Decimal('0.00'):
+                    raise ValidationError('Loan balances have changed. Recalculate the payroll before approving.')
+            LoanRepayment.objects.bulk_create(repayments, batch_size=200)
+            if closed_loans:
+                Loan.objects.bulk_update(closed_loans, ['status', 'closed_at', 'updated_at'], batch_size=200)
 
         # Generate Payslips for each item with collision-proof unique numbers
         idx = 1

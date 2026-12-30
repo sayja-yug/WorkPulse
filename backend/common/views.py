@@ -11,6 +11,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from common.mixins import PrivateResponseMixin
+from common.permissions import IsSuperAdmin
+from common.tasks import worker_health_snapshot
+
 logger = logging.getLogger(__name__)
 
 
@@ -50,4 +54,15 @@ class HealthCheckView(APIView):
         except DatabaseError:
             logger.warning('Database readiness check failed', exc_info=True)
             return 'disconnected'
+
+
+class WorkerHealthView(PrivateResponseMixin, APIView):
+    """Super-admin worker and queue backlog readiness view."""
+    permission_classes = [IsSuperAdmin]
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        data = worker_health_snapshot()
+        http_status = status.HTTP_200_OK if data['status'] == 'healthy' else status.HTTP_503_SERVICE_UNAVAILABLE
+        return Response(data, status=http_status)
 

@@ -72,14 +72,15 @@ def monthly_statements(records, business, periods):
         employee = staff.get(pk)
         if not employee or not grouped[pk, month]:
             continue
+        end = month.replace(day=monthrange(month.year, month.month)[1])
+        month_policy = PayrollService.get_company_policy(business, as_of=end)
         rate = rates_by_period.get((pk, month))
         row = dict(employee=pk, employee_name=employee.full_name, employee_code=employee.employee_code,
                    period=month, month=month.strftime('%B %Y'), rate=rate,
-                   current=month == today.replace(day=1), multiplier=policy['overtime_multiplier'])
+                   current=month == today.replace(day=1), multiplier=month_policy['overtime_multiplier'])
         if rate and rate > 0:
-            wages = PayrollService.hourly_earnings(grouped[pk, month], rate, policy)
-            pf, tax = PayrollService.basic_deductions(wages['basic'])
-            end = month.replace(day=monthrange(month.year, month.month)[1])
+            wages = PayrollService.hourly_earnings(grouped[pk, month], rate, month_policy)
+            pf, tax = PayrollService.basic_deductions(wages['basic'], month_policy)
             due = PayrollService.due_installments(advances.get(pk, ()), end)
             advance = min(due, max(Decimal('0.00'), wages['gross'] - pf - tax))
             net = max(Decimal('0.00'), wages['gross'] - pf - tax - advance)

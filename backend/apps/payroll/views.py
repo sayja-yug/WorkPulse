@@ -212,7 +212,8 @@ class PayslipViewSet(PrivateResponseMixin, viewsets.ReadOnlyModelViewSet):
                 continue
             if latest_rate is None:
                 latest_rate = structure.base_salary
-            wages = PayrollService.hourly_earnings(rows, structure.base_salary, policy)
+            month_policy = PayrollService.get_company_policy(business, as_of=month_end)
+            wages = PayrollService.hourly_earnings(rows, structure.base_salary, month_policy)
             months.append({'month': month_start.strftime('%B %Y'), **wages})
         if not months:
             if query.get('month') or missing_any:

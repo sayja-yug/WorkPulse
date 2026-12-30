@@ -44,10 +44,23 @@ class PayrollPolicySerializer(serializers.Serializer):
     enable_overtime = serializers.BooleanField(required=False)
     enable_shortfall_deduction = serializers.BooleanField(required=False)
     enable_unpaid_leave_deduction = serializers.BooleanField(required=False)
+    pf_rate = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    tax_rate = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    rounding_mode = serializers.ChoiceField(choices=[('ROUND_HALF_UP', 'ROUND_HALF_UP')], required=False)
+    effective_from = serializers.DateField(required=False)
 
     def validate(self, attrs):
-        errors = {key: ['Enter a positive, finite number.'] for key, value in attrs.items()
-                  if isinstance(value, float) and (not isfinite(value) or value <= 0)}
+        errors = {}
+        for key, value in attrs.items():
+            if not isinstance(value, float):
+                continue
+            if not isfinite(value):
+                errors[key] = ['Enter a finite number.']
+            elif key in ('pf_rate', 'tax_rate'):
+                if value < 0 or value > 1:
+                    errors[key] = ['Enter a rate between 0 and 1.']
+            elif value <= 0:
+                errors[key] = ['Enter a positive, finite number.']
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

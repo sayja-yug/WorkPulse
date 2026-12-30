@@ -1,6 +1,6 @@
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery
 from django.utils import timezone
@@ -24,19 +24,41 @@ from .models import (
 
 
 class PayrollService:
+    DEFAULT_POLICY = {
+        'standard_daily_hours': 8.0,
+        'standard_weekly_hours': 40.0,
+        'enable_overtime': True,
+        'overtime_multiplier': 1.5,
+        'enable_shortfall_deduction': True,
+        'enable_unpaid_leave_deduction': True,
+        'pf_rate': 0.12,
+        'tax_rate': 0.05,
+        'rounding_mode': 'ROUND_HALF_UP',
+    }
+
     @staticmethod
-    def get_company_policy(business):
+    def round_money(value):
+        """Standard commercial rounding (ROUND_HALF_UP) to 2 decimal places."""
+        return Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    @classmethod
+    def get_company_policy(cls, business, as_of=None):
         settings = getattr(business, 'settings', {}) or {}
-        default_policy = {
-            'standard_daily_hours': 8.0,
-            'standard_weekly_hours': 40.0,
-            'enable_overtime': True,
-            'overtime_multiplier': 1.5,
-            'enable_shortfall_deduction': True,
-            'enable_unpaid_leave_deduction': True,
-        }
-        policy = dict(default_policy)
-        if isinstance(settings, dict) and 'payroll_policy' in settings and isinstance(settings['payroll_policy'], dict):
+        policy = dict(cls.DEFAULT_POLICY)
+        if not isinstance(settings, dict):
+            return policy
+        history = settings.get('payroll_policy_history')
+        if as_of is not None and isinstance(history, list) and history:
+            target = as_of.isoformat() if hasattr(as_of, 'isoformat') else str(as_of)
+            eligible = [
+                entry for entry in history
+                if isinstance(entry, dict) and entry.get('effective_from') and str(entry['effective_from']) <= target
+            ]
+            if eligible:
+                eligible.sort(key=lambda e: str(e['effective_from']))
+                policy.update(eligible[-1])
+            return policy
+        if isinstance(settings.get('payroll_policy'), dict):
             policy.update(settings['payroll_policy'])
         return policy
 
@@ -44,8 +66,30 @@ class PayrollService:
     @transaction.atomic
     def update_policy(cls, business, changes):
         current = type(business).objects.select_for_update().get(pk=business.pk)
-        policy = {**cls.get_company_policy(current), **changes}
-        current.settings = {**(current.settings or {}), 'payroll_policy': policy}
+        settings = dict(current.settings or {})
+        effective = changes.get('effective_from')
+        today = timezone.localdate(timezone=business_zone(current))
+        effective_date = effective if effective is not None else today
+        effective_str = effective_date.isoformat()
+
+        clean_changes = {k: v for k, v in changes.items() if k != 'effective_from'}
+        base = cls.get_company_policy(current, as_of=effective_date)
+        policy = {**base, **clean_changes, 'effective_from': effective_str}
+
+        history = [
+            entry for entry in (settings.get('payroll_policy_history') or [])
+            if isinstance(entry, dict) and entry.get('effective_from') != effective_str
+        ]
+        history.append(policy)
+        history.sort(key=lambda e: str(e.get('effective_from', '')))
+
+        settings['payroll_policy_history'] = history
+        if effective_date <= today:
+            active = [e for e in history if str(e.get('effective_from', '')) <= today.isoformat()]
+            settings['payroll_policy'] = active[-1] if active else policy
+        elif 'payroll_policy' not in settings:
+            settings['payroll_policy'] = dict(cls.DEFAULT_POLICY)
+        current.settings = settings
         current.save(update_fields=['settings', 'updated_at'])
         return policy
 
@@ -123,16 +167,17 @@ class PayrollService:
             extra = cls.daily_overtime(hours, rec.status, standard, policy['enable_overtime'])
             regular += hours - extra
             overtime += extra
-        basic = (regular * rate).quantize(Decimal('0.01'))
-        premium = (overtime * rate * Decimal(str(policy['overtime_multiplier']))).quantize(Decimal('0.01'))
+        basic = cls.round_money(regular * rate)
+        premium = cls.round_money(overtime * rate * Decimal(str(policy['overtime_multiplier'])))
         return dict(hours=regular + overtime, regular=regular, overtime=overtime,
                     days=days, assumed=assumed, incomplete=incomplete, basic=basic,
-                    overtime_pay=premium, gross=basic + premium, long_days=long_days)
+                    overtime_pay=premium, gross=cls.round_money(basic + premium), long_days=long_days)
 
-    @staticmethod
-    def basic_deductions(basic):
-        return ((basic * Decimal('0.12')).quantize(Decimal('0.01')),
-                (basic * Decimal('0.05')).quantize(Decimal('0.01')))
+    @classmethod
+    def basic_deductions(cls, basic, policy=None):
+        pf_rate = Decimal(str((policy or cls.DEFAULT_POLICY).get('pf_rate', 0.12)))
+        tax_rate = Decimal(str((policy or cls.DEFAULT_POLICY).get('tax_rate', 0.05)))
+        return (cls.round_money(basic * pf_rate), cls.round_money(basic * tax_rate))
 
     @staticmethod
     def advance_schedule(business, employee_ids, *, lock=False):
@@ -212,7 +257,11 @@ class PayrollService:
     @transaction.atomic
     def calculate_payroll_run(cls, payroll_run):
         business = payroll_run.business
-        policy = cls.get_company_policy(business)
+        policy = cls.get_company_policy(business, as_of=payroll_run.period_end)
+        pf_rate = Decimal(str(policy.get('pf_rate', 0.12)))
+        tax_rate = Decimal(str(policy.get('tax_rate', 0.05)))
+        pf_label = f'Provident Fund (PF - {float(pf_rate) * 100:g}%)'
+        tax_label = f'Professional Tax & TDS ({float(tax_rate) * 100:g}%)'
 
         standard_daily_hours = Decimal(str(policy.get('standard_daily_hours', 8.0)))
         enable_overtime = bool(policy.get('enable_overtime', True))
@@ -291,18 +340,18 @@ class PayrollService:
             salary_type = getattr(emp, 'salary_type', 'MONTHLY') or 'MONTHLY'
 
             if salary_type == 'HOURLY':
-                hourly_rate = base_salary.quantize(Decimal('0.01'))
-                daily_rate = (hourly_rate * effective_daily_hours).quantize(Decimal('0.01'))
+                hourly_rate = cls.round_money(base_salary)
+                daily_rate = cls.round_money(hourly_rate * effective_daily_hours)
             elif salary_type == 'DAILY':
-                daily_rate = base_salary.quantize(Decimal('0.01'))
-                hourly_rate = (daily_rate / effective_daily_hours).quantize(Decimal('0.01'))
+                daily_rate = cls.round_money(base_salary)
+                hourly_rate = cls.round_money(daily_rate / effective_daily_hours)
             elif salary_type == 'WEEKLY':
-                daily_rate = (base_salary / Decimal('7.0')).quantize(Decimal('0.01'))
-                hourly_rate = (daily_rate / effective_daily_hours).quantize(Decimal('0.01'))
+                daily_rate = cls.round_money(base_salary / Decimal('7.0'))
+                hourly_rate = cls.round_money(daily_rate / effective_daily_hours)
             else:
                 # MONTHLY
-                daily_rate = (base_salary / total_days_in_period).quantize(Decimal('0.01'))
-                hourly_rate = (daily_rate / effective_daily_hours).quantize(Decimal('0.01'))
+                daily_rate = cls.round_money(base_salary / total_days_in_period)
+                hourly_rate = cls.round_money(daily_rate / effective_daily_hours)
 
             att_records = emp.period_records
             halves = half_days.get(emp.pk, {})
@@ -366,13 +415,13 @@ class PayrollService:
                 basic_earning = wages['basic']
                 basic_component_name = f'Hourly Wages ({effective_hours} hrs @ ₹{hourly_rate}/hr)'
             elif salary_type == 'DAILY':
-                basic_earning = (present_days * daily_rate).quantize(Decimal('0.01'))
+                basic_earning = cls.round_money(present_days * daily_rate)
                 basic_component_name = f'Daily Wages ({present_days} days @ ₹{daily_rate}/day)'
             elif salary_type == 'WEEKLY':
-                basic_earning = (base_salary * (total_days_in_period / Decimal('7.0'))).quantize(Decimal('0.01'))
+                basic_earning = cls.round_money(base_salary * (total_days_in_period / Decimal('7.0')))
                 basic_component_name = 'Weekly Wage Basic'
             else:
-                basic_earning = base_salary
+                basic_earning = cls.round_money(base_salary)
                 basic_component_name = 'Basic Salary'
 
             # Overtime pay
@@ -380,32 +429,32 @@ class PayrollService:
             if salary_type == 'HOURLY':
                 overtime_pay = wages['overtime_pay']
             elif enable_overtime and total_overtime_hours > Decimal('0.00'):
-                overtime_pay = (total_overtime_hours * hourly_rate * overtime_multiplier).quantize(Decimal('0.01'))
+                overtime_pay = cls.round_money(total_overtime_hours * hourly_rate * overtime_multiplier)
 
-            gross_salary = (basic_earning + overtime_pay).quantize(Decimal('0.01'))
+            gross_salary = cls.round_money(basic_earning + overtime_pay)
 
             # DEDUCTIONS
-            pf_deduction, tax_deduction = cls.basic_deductions(basic_earning)
+            pf_deduction, tax_deduction = cls.basic_deductions(basic_earning, policy)
 
             # 3. Shortfall Cut (Hours worked < standard required hours)
             shortfall_deduction = Decimal('0.00')
             if enable_shortfall_deduction and total_shortfall_hours > Decimal('0.00'):
-                shortfall_deduction = (total_shortfall_hours * hourly_rate).quantize(Decimal('0.01'))
+                shortfall_deduction = cls.round_money(total_shortfall_hours * hourly_rate)
 
             # 4. Unpaid Leave / Absent Cut
             unpaid_leave_deduction = Decimal('0.00')
             if salary_type != "HOURLY" and enable_unpaid_leave_deduction and unpaid_leave_days > Decimal('0.00'):
                 # Daily wages already use the worked fraction of a half-leave day.
                 chargeable = unpaid_leave_days - unpaid_halves if salary_type == 'DAILY' else unpaid_leave_days
-                unpaid_leave_deduction = (chargeable * daily_rate).quantize(Decimal('0.01'))
+                unpaid_leave_deduction = cls.round_money(chargeable * daily_rate)
 
             # 5. Advance / Loan deduction
             payable = max(Decimal('0'), gross_salary - pf_deduction - tax_deduction
                           - shortfall_deduction - unpaid_leave_deduction)
             advance_deduction = min(advance_totals.get(emp.pk, Decimal('0.00')), payable)
 
-            total_emp_deductions = (pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction + advance_deduction).quantize(Decimal('0.01'))
-            net_salary = max(Decimal('0.00'), (gross_salary - total_emp_deductions).quantize(Decimal('0.01')))
+            total_emp_deductions = cls.round_money(pf_deduction + tax_deduction + shortfall_deduction + unpaid_leave_deduction + advance_deduction)
+            net_salary = max(Decimal('0.00'), cls.round_money(gross_salary - total_emp_deductions))
 
             item = PayrollItem(
                 payroll_run=payroll_run,
@@ -447,18 +496,18 @@ class PayrollService:
 
             add_component(
                 payroll_item=item,
-                component_name='Provident Fund (PF - 12%)',
+                component_name=pf_label,
                 component_type=SalaryComponent.Type.DEDUCTION,
                 amount=pf_deduction,
-                calculation_details={'rate': 0.12}
+                calculation_details={'rate': float(pf_rate), 'rounding': 'ROUND_HALF_UP'}
             )
 
             add_component(
                 payroll_item=item,
-                component_name='Professional Tax & TDS (5%)',
+                component_name=tax_label,
                 component_type=SalaryComponent.Type.DEDUCTION,
                 amount=tax_deduction,
-                calculation_details={'rate': 0.05}
+                calculation_details={'rate': float(tax_rate), 'rounding': 'ROUND_HALF_UP'}
             )
 
             if shortfall_deduction > Decimal('0.00'):

@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**26 open tasks across 8 phases.** Phases 1–3 are complete. Phases 4–8 have not started.
+**25 open tasks across 8 phases.** Phases 1–3 are complete. Phase 4 has task 4.01 complete and 3 open tasks. Phases 5–8 have not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -9,18 +9,18 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
 | 2. API and business rules | 0 | Complete (gate review) | All 15 closing checks (2.10–2.24) + full regression suite passed |
 | 3. Database performance | 0 | Complete | Tasks 3.01–3.06 complete (PG 18.6 baseline, batching, bounded reads, indexes, connection budget & query limits) |
-| 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
+| 4. Caching | 3 | Open | Task 4.01 complete; 4.02–4.04 remaining |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **26** | | **Phases 4–8 remaining** |
+| **Total** | **25** | | **3 in Phase 4 and 22 in Phases 5–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **4.01**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **4.02**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -69,7 +69,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 
 ## Phase 4 — Caching
 
-- [ ] **4.01** Classify reads using the Phase 3 results. List safe candidates, freshness limits and exclusions for payroll, bank data, credentials and other sensitive reads.
+- [x] **4.01** Classify reads using the Phase 3 results. List safe candidates, freshness limits and exclusions for payroll, bank data, credentials and other sensitive reads. Evidence: [PHASE_4_CACHE_CLASSIFICATION.md](PHASE_4_CACHE_CLASSIFICATION.md) maps Phase 3 baseline routes and existing cache hooks (`wp:public_businesses`, `user_perms:*`) into safe candidates with tenant/scope keys and TTLs, deferred summary reads, strict exclusions (payroll, bank/PII, credentials, settings, live attendance/approvals, cashbook), and mandatory isolation/invalidation/fail-open rules for 4.02–4.04.
 - [ ] **4.02** Verify shared Redis behavior locally. Two application processes reuse authorized lookup results without sharing company, branch, role or user-specific data across access boundaries.
 - [ ] **4.03** Invalidate on committed changes. Membership, role, branch, shift and settings updates refresh the correct browser and server entries while rolled-back writes retain valid results.
 - [ ] **4.04** Test expiry and failure recovery. Concurrent misses, outages and reconnection produce bounded database work, correct fallbacks and measurable cache hit and miss rates.

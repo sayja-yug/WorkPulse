@@ -55,7 +55,7 @@ def test_scheduled_partial_installment_repeat_calc_and_failed_approval(loan_env)
     assert not LoanRepayment.objects.exists()
 
     # Failed approval rolls back cleanly without deducting the loan or advance.
-    with patch.object(Payslip.objects, 'create', side_effect=RuntimeError('boom')):
+    with patch.object(Payslip.objects, 'bulk_create', side_effect=RuntimeError('boom')):
         with pytest.raises(RuntimeError):
             PayrollService.approve_and_lock(may, owner)
     assert not LoanRepayment.objects.exists()

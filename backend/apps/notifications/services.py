@@ -75,6 +75,46 @@ def notify_employee(employee, title, message, notif_type=Notification.Type.INFO,
     return create_notification(employee.user, employee.business, title, message, notif_type, data)
 
 
+def notify_employees_bulk(entries, business):
+    """Deliver distinct per-employee in-app notifications in a single batched write.
+
+    `entries` is an iterable of (employee, title, message, notif_type, data).
+    Preserves active-user checks and company-over-global IN_APP preferences.
+    """
+    deliverable = [
+        (emp.user, title, message, notif_type, data)
+        for emp, title, message, notif_type, data in entries
+        if emp and emp.user_id and emp.user and emp.user.is_active
+    ]
+    if not deliverable:
+        return []
+    user_ids = {user.pk for user, *_ in deliverable}
+    event_types = {notif_type for _, _, _, notif_type, _ in deliverable}
+    try:
+        with transaction.atomic():
+            preferences = NotificationPreference.objects.filter(
+                user_id__in=user_ids, channel='IN_APP', event_type__in=event_types,
+            ).filter(Q(business=business) | Q(business__isnull=True))
+            enabled = {}
+            for user_id, event_type, company, value in preferences.values_list(
+                'user_id', 'event_type', 'business_id', 'is_enabled'
+            ):
+                key = (user_id, event_type)
+                if company or key not in enabled:
+                    enabled[key] = value
+            return Notification.objects.bulk_create([
+                Notification(
+                    user=user, business=business, title=title.strip(),
+                    message=message.strip(), type=notif_type, data=data or {},
+                )
+                for user, title, message, notif_type, data in deliverable
+                if enabled.get((user.pk, notif_type), True)
+            ], batch_size=200)
+    except Exception:
+        logger.exception('Unable to save bulk in-app notifications')
+        return []
+
+
 def notify_all_employees(business, title, message, notif_type=Notification.Type.INFO, data=None):
     if not business:
         return []

@@ -232,14 +232,15 @@ def test_disbursement_batches_payment_rows_and_rolls_back(workspace, django_asse
     PayrollItem.objects.bulk_create([
         PayrollItem(employee=employee, payroll_run=run, net_salary=100) for employee in employees
     ])
-    with patch('apps.payroll.services.notify_employee', side_effect=RuntimeError('roll back')):
+    with patch('apps.payroll.services.notify_employees_bulk', side_effect=RuntimeError('roll back')):
         with pytest.raises(RuntimeError, match='roll back'):
             PayrollService.disburse(run, user, 'BANK_TRANSFER')
     run.refresh_from_db()
     assert not SalaryPayment.objects.exists() and run.status == 'APPROVED'
-    with patch('apps.payroll.services.notify_employee') as notify, django_assert_max_num_queries(8):
+    with patch('apps.payroll.services.notify_employees_bulk') as notify, django_assert_max_num_queries(8):
         assert PayrollService.disburse(run, user, 'BANK_TRANSFER') == 30
-    assert notify.call_count == 30
+    assert notify.call_count == 1
+    assert len(notify.call_args.args[0]) == 30
     assert SalaryPayment.objects.filter(status='COMPLETED').count() == 30
 
 

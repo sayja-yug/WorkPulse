@@ -6,7 +6,7 @@ from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery, Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from apps.attendance.scope import business_zone
-from apps.notifications.services import notify_employee
+from apps.notifications.services import notify_employees_bulk
 from apps.employees.models import Employee
 from apps.attendance.models import AttendanceCorrection, AttendanceRecord
 from apps.attendance.services import AttendanceService
@@ -117,12 +117,16 @@ class PayrollService:
         run.pay_date = payment_date
         run.status = PayrollRun.Status.LOCKED
         run.save(update_fields=['pay_date', 'status', 'updated_at'])
-        for item in items:
-            notify_employee(
-                employee=item.employee, title='Salary Disbursed',
-                message=f'Salary for {run.name} (Net: \u20b9{item.net_salary:,.2f}) has been disbursed via {payment_mode}.',
-                notif_type='PAYROLL', data={'payroll_run_id': str(run.id), 'net_salary': str(item.net_salary)},
+        notify_employees_bulk([
+            (
+                item.employee,
+                'Salary Disbursed',
+                f'Salary for {run.name} (Net: \u20b9{item.net_salary:,.2f}) has been disbursed via {payment_mode}.',
+                'PAYROLL',
+                {'payroll_run_id': str(run.id), 'net_salary': str(item.net_salary)},
             )
+            for item in items
+        ], run.business)
         return len(items)
 
     @staticmethod
@@ -720,20 +724,58 @@ class PayrollService:
             if closed_loans:
                 Loan.objects.bulk_update(closed_loans, ['status', 'closed_at', 'updated_at'], batch_size=200)
 
-        # Generate Payslips for each item with collision-proof unique numbers
-        idx = 1
-        for item in payroll_run.items.all():
-            period_str = payroll_run.period_start.strftime('%B %Y')
-            existing_ps = Payslip.objects.filter(payroll_item=item).first()
-            if not existing_ps:
-                ps_num = cls.generate_unique_payslip_number(payroll_run.business, payroll_run, item.employee, idx)
-                Payslip.objects.create(
-                    payroll_item=item,
-                    employee=item.employee,
-                    business=payroll_run.business,
-                    payslip_number=ps_num,
-                    period_display=period_str
+        # Generate Payslips in batch with collision-proof unique numbers.
+        all_items = list(
+            payroll_run.items.order_by('pk').values_list('id', 'employee_id', 'employee__employee_code')
+        )
+        if all_items:
+            existing_items = set(
+                Payslip.objects.filter(payroll_item__payroll_run=payroll_run)
+                .values_list('payroll_item_id', flat=True)
+            )
+            missing_items = [row for row in all_items if row[0] not in existing_items]
+            if missing_items:
+                period_str = payroll_run.period_start.strftime('%B %Y')
+                year_month = payroll_run.period_start.strftime('%Y%m')
+                biz_slug = getattr(payroll_run.business, 'slug', '') or 'WP'
+                biz_prefix = biz_slug.replace('-', '')[:4].upper()
+                run_hash = str(payroll_run.id).replace('-', '')[:4].upper()
+
+                candidates = []
+                for idx, (_, _, raw_code) in enumerate(missing_items, start=1):
+                    emp_code = (raw_code or f'{idx:04d}').replace('-', '')
+                    candidates.append(f'PS-{biz_prefix}-{year_month}-{emp_code}-{run_hash}')
+
+                taken = set(
+                    Payslip.objects.filter(payslip_number__in=candidates)
+                    .values_list('payslip_number', flat=True)
                 )
-            idx += 1
+                if taken:
+                    colliding_prefixes = Q()
+                    for base in taken:
+                        colliding_prefixes |= Q(payslip_number__startswith=f'{base}-')
+                    taken.update(
+                        Payslip.objects.filter(colliding_prefixes)
+                        .values_list('payslip_number', flat=True)
+                    )
+
+                used = set(taken)
+                payslips = []
+                for (item_id, emp_id, _), base in zip(missing_items, candidates):
+                    ps_num = base
+                    if ps_num in used:
+                        counter = 1
+                        while f'{base}-{counter}' in used:
+                            counter += 1
+                        ps_num = f'{base}-{counter}'
+                    used.add(ps_num)
+                    payslips.append(Payslip(
+                        payroll_item_id=item_id,
+                        employee_id=emp_id,
+                        business=payroll_run.business,
+                        payslip_number=ps_num,
+                        period_display=period_str,
+                    ))
+                Payslip.objects.bulk_create(payslips, batch_size=200)
 
         return payroll_run

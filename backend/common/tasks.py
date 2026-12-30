@@ -123,3 +123,35 @@ def worker_health_snapshot(celery_app=None, timeout=1.0):
 def ping_worker():
     """Lightweight task used to verify local worker and scheduler execution."""
     return {'ok': True, 'ts': datetime.now(timezone.utc).isoformat()}
+
+
+def install_maintenance_schedules():
+    """Idempotently register default Beat schedules for leave and roster maintenance."""
+    from django_celery_beat.models import CrontabSchedule, PeriodicTask
+
+    specs = [
+        (
+            'workpulse-monthly-leave-accrual',
+            'leaves.accrue_monthly_leave_task',
+            {'minute': '0', 'hour': '1', 'day_of_month': '1'},
+        ),
+        (
+            'workpulse-annual-leave-rollover',
+            'leaves.rollover_leave_year_task',
+            {'minute': '30', 'hour': '0', 'day_of_month': '1', 'month_of_year': '1'},
+        ),
+        (
+            'workpulse-daily-roster-maintenance',
+            'shifts.ensure_recurring_assignments_task',
+            {'minute': '0', 'hour': '2'},
+        ),
+    ]
+    created_or_updated = []
+    for name, task_name, cron in specs:
+        sched, _ = CrontabSchedule.objects.get_or_create(**cron)
+        task, _ = PeriodicTask.objects.update_or_create(
+            name=name,
+            defaults={'task': task_name, 'crontab': sched, 'enabled': True},
+        )
+        created_or_updated.append(task.name)
+    return created_or_updated

@@ -1,4 +1,4 @@
-# Phase 5 — Background Work (`5.01`–`5.02`, In Progress)
+# Phase 5 — Background Work (`5.01`–`5.03`, In Progress)
 
 Tracks Celery worker/scheduler setup, retry-safe delivery, scheduled maintenance, exports, and background payroll evaluation.
 
@@ -25,8 +25,16 @@ Tracks Celery worker/scheduler setup, retry-safe delivery, scheduled maintenance
   - `deliver_notification_task(user_id, business_id, ..., delivery_id)` (cache claim + DB `data__delivery_id` dedupe)
 - **Verified:** **17/17** passing across `test_retry_delivery.py`, `test_password_recovery.py`, `test_invitations.py`, and `test_worker_scheduler.py` (retry once, duplicate skip, DB dedupe after cache clear, zero token leaks in logs, exhausted-retry release).
 
+### 5.03 — Scheduled Leave & Roster Maintenance
+- Added `backend/apps/leaves/tasks.py`:
+  - `accrue_monthly_leave()` / `accrue_monthly_leave_task`: company-timezone-aware (`business_today`), caps allocations at `max_days_per_year`, prevents duplicate runs via `ACCRUAL:YYYY-MM` transaction markers under row lock; uses explicit `Decimal('0.00')` defaults (avoiding `LeaveBalance`'s `float` default mismatch).
+  - `rollover_leave_year()` / `rollover_leave_year_task`: honors `is_carry_forward` and `max_carry_forward_days` caps, idempotent via `ROLLOVER:YYYY` marker.
+- Added `backend/apps/shifts/tasks.py`:
+  - `ensure_recurring_assignments()` / `ensure_recurring_assignments_task`: reads `business.settings['recurring_rosters']`, validates active same-company employee & shift, skips existing/manual assignments, creates zero duplicates on rerun.
+- Added `install_maintenance_schedules()` in `backend/common/tasks.py` to idempotently register all 3 `django_celery_beat` schedules (`workpulse-monthly-leave-accrual`, `workpulse-annual-leave-rollover`, `workpulse-daily-roster-maintenance`).
+- **Verified:** **10/10** passing (`test_maintenance_tasks.py` + `test_worker_scheduler.py`).
+
 ## Remaining Phase 5 Tasks
 
-- **5.03:** Schedule agreed leave and roster maintenance (idempotent accrual/rollover/assignments).
 - **5.04:** Handle slow exports and payslip generation.
 - **5.05:** Evaluate background payroll calculation.

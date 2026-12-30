@@ -161,14 +161,20 @@ class BusinessOverviewView(PrivateReportView):
 class AttendanceReportView(PrivateReportView):
     required_permissions = ['attendance.view_reports']
 
+    MAX_RANGE_DAYS = 366
+
     @extend_schema(parameters=[DateRange], responses=responses(ATTENDANCE))
     def get(self, request):
+        from rest_framework.exceptions import ValidationError
+
         business = request.business
         today = timezone.localdate(timezone=business_zone(business))
         params = {'date_from': today.replace(day=1), 'date_to': today, **request.query_params.dict()}
         filters = DateRange(data=params)
         filters.is_valid(raise_exception=True)
         period = filters.validated_data
+        if (period['date_to'] - period['date_from']).days + 1 > self.MAX_RANGE_DAYS:
+            raise ValidationError({'date_to': [f'Select a range of at most {self.MAX_RANGE_DAYS} days.']})
         employees, _ = workforce_scope(request, business)
         records = filter_dates(AttendanceRecord.objects.filter(business=business, employee__in=employees), period)
         return Response({

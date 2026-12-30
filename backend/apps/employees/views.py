@@ -258,51 +258,63 @@ class EmployeeViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelVi
         }
         return Response({'success': True, 'data': data})
 
+    EXPORT_MAX_ROWS = 10000
+
     @action(detail=False, methods=['get'], url_path='export-excel')
     def export_excel(self, request):
-        """Export employees to a styled Excel (.xlsx) file respecting active filters."""
+        """Export employees to a memory-bounded Excel (.xlsx) file respecting active filters."""
         queryset = self.filter_queryset(self.get_queryset())
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Employees"
+        if queryset.count() > self.EXPORT_MAX_ROWS:
+            raise ValidationError({
+                'export': [f'Too many employees to export at once (limit: {self.EXPORT_MAX_ROWS}). Narrow your filters.']
+            })
+
+        def safe_cell(val):
+            text = str(val) if val is not None else ''
+            if text.lstrip(' ').startswith(('=', '+', '-', '@', '\t', '\r', '\n')):
+                return "'" + text
+            return text
+
+        emp_types = dict(Employee.EmploymentType.choices)
+        sal_types = dict(Employee.SalaryType.choices)
+        statuses = dict(Employee.Status.choices)
+
+        wb = openpyxl.Workbook(write_only=True)
+        ws = wb.create_sheet(title="Employees")
 
         headers = [
             "Employee ID", "First Name", "Last Name", "Email", "Phone",
             "Branch", "Department", "Designation", "Employment Type",
             "Salary Type", "Joining Date", "Status"
         ]
-        ws.append(headers)
-
         header_fill = PatternFill(start_color="4F46E5", end_color="4F46E5", fill_type="solid")
         header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
         center_align = Alignment(horizontal="center", vertical="center")
-
-        for col_idx in range(1, len(headers) + 1):
-            cell = ws.cell(row=1, column=col_idx)
+        from openpyxl.cell import WriteOnlyCell
+        header_row = []
+        for title in headers:
+            cell = WriteOnlyCell(ws, value=title)
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = center_align
+            header_row.append(cell)
+        ws.append(header_row)
 
-        for emp in queryset:
+        rows = queryset.order_by('employee_code', 'pk').values_list(
+            'employee_code', 'first_name', 'last_name', 'email', 'phone',
+            'branch__name', 'department__name', 'designation__name',
+            'employment_type', 'salary_type', 'joining_date', 'status',
+        )
+        for row in rows.iterator(chunk_size=500):
             ws.append([
-                emp.employee_code or '',
-                emp.first_name or '',
-                emp.last_name or '',
-                emp.email or '',
-                emp.phone or '',
-                emp.branch.name if emp.branch else '',
-                emp.department.name if emp.department else '',
-                emp.designation.name if emp.designation else '',
-                emp.get_employment_type_display() if hasattr(emp, 'get_employment_type_display') else emp.employment_type,
-                emp.get_salary_type_display() if hasattr(emp, 'get_salary_type_display') else emp.salary_type,
-                str(emp.joining_date) if emp.joining_date else '',
-                emp.get_status_display() if hasattr(emp, 'get_status_display') else emp.status
+                safe_cell(row[0]), safe_cell(row[1]), safe_cell(row[2]),
+                safe_cell(row[3]), safe_cell(row[4]), safe_cell(row[5]),
+                safe_cell(row[6]), safe_cell(row[7]),
+                emp_types.get(row[8], row[8] or ''),
+                sal_types.get(row[9], row[9] or ''),
+                str(row[10]) if row[10] else '',
+                statuses.get(row[11], row[11] or ''),
             ])
-
-        for col in ws.columns:
-            max_len = max(len(str(cell.value or '')) for cell in col)
-            col_letter = get_column_letter(col[0].column)
-            ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
 
         stream = io.BytesIO()
         wb.save(stream)

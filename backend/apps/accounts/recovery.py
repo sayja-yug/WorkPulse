@@ -1,4 +1,5 @@
 """Single-use, expiring password recovery helpers using Django mail backend."""
+import logging
 from urllib.parse import quote
 
 from django.conf import settings
@@ -7,7 +8,10 @@ from django.core.mail import send_mail
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
+from common.delivery import redact_sensitive
 from .models import User
+
+logger = logging.getLogger(__name__)
 
 
 def make_reset_token(user):

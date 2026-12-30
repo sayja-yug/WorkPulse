@@ -97,6 +97,40 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
+# Database connection options & safe session timeouts (PostgreSQL)
+DB_CONN_MAX_AGE = config('CONN_MAX_AGE', default=60, cast=int)
+DB_CONNECT_TIMEOUT = config('DB_CONNECT_TIMEOUT', default=5, cast=int)
+DB_STATEMENT_TIMEOUT_MS = config('DB_STATEMENT_TIMEOUT_MS', default=15000, cast=int)
+DB_LOCK_TIMEOUT_MS = config('DB_LOCK_TIMEOUT_MS', default=5000, cast=int)
+DB_IDLE_TX_TIMEOUT_MS = config('DB_IDLE_TX_TIMEOUT_MS', default=30000, cast=int)
+
+
+def build_pg_options(
+    connect_timeout=DB_CONNECT_TIMEOUT,
+    sslmode=None,
+    statement_timeout_ms=DB_STATEMENT_TIMEOUT_MS,
+    lock_timeout_ms=DB_LOCK_TIMEOUT_MS,
+    idle_tx_timeout_ms=DB_IDLE_TX_TIMEOUT_MS,
+):
+    """Build psycopg/libpq options with bounded connect, statement, lock, and idle-tx timeouts.
+
+    Set any *_ms timeout to 0 to omit it (useful behind PgBouncer transaction pooling).
+    """
+    opts = {'connect_timeout': int(connect_timeout)}
+    if sslmode:
+        opts['sslmode'] = sslmode
+    pg_flags = []
+    if statement_timeout_ms and int(statement_timeout_ms) > 0:
+        pg_flags.append(f'-c statement_timeout={int(statement_timeout_ms)}')
+    if lock_timeout_ms and int(lock_timeout_ms) > 0:
+        pg_flags.append(f'-c lock_timeout={int(lock_timeout_ms)}')
+    if idle_tx_timeout_ms and int(idle_tx_timeout_ms) > 0:
+        pg_flags.append(f'-c idle_in_transaction_session_timeout={int(idle_tx_timeout_ms)}')
+    if pg_flags:
+        opts['options'] = ' '.join(pg_flags)
+    return opts
+
+
 # Database
 DATABASES = {
     'default': {
@@ -106,9 +140,9 @@ DATABASES = {
         'PASSWORD': config('DB_PASSWORD', default='postgres'),
         'HOST': config('DB_HOST', default='localhost'),
         'PORT': config('DB_PORT', default='5432'),
-        'OPTIONS': {
-            'connect_timeout': config('DB_CONNECT_TIMEOUT', default=5, cast=int),
-        },
+        'CONN_MAX_AGE': DB_CONN_MAX_AGE,
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': build_pg_options(),
     }
 }
 
@@ -117,14 +151,11 @@ DATABASE_URL = config('DATABASE_URL', default=None)
 if DATABASE_URL:
     from urllib.parse import urlparse, unquote, parse_qs
     parsed = urlparse(DATABASE_URL)
-    db_options = {'connect_timeout': config('DB_CONNECT_TIMEOUT', default=4, cast=int)}
     sslmode = parse_qs(parsed.query).get('sslmode', [None])[-1]
     # Enable SSL for cloud PostgreSQL (Render, Neon, Supabase, AWS, etc.)
     hostname = (parsed.hostname or '').lower()
-    if sslmode:
-        db_options['sslmode'] = sslmode
-    elif hostname.endswith(('.render.com', '.neon.tech', '.supabase.co')):
-        db_options['sslmode'] = 'require'
+    if not sslmode and hostname.endswith(('.render.com', '.neon.tech', '.supabase.co')):
+        sslmode = 'require'
 
     DATABASES['default'] = {
         'ENGINE': 'django.db.backends.postgresql',
@@ -133,9 +164,12 @@ if DATABASE_URL:
         'PASSWORD': unquote(parsed.password) if parsed.password else '',
         'HOST': parsed.hostname or 'localhost',
         'PORT': str(parsed.port or 5432),
-        'CONN_MAX_AGE': config('CONN_MAX_AGE', default=60, cast=int),
+        'CONN_MAX_AGE': DB_CONN_MAX_AGE,
         'CONN_HEALTH_CHECKS': True,
-        'OPTIONS': db_options,
+        'OPTIONS': build_pg_options(
+            connect_timeout=config('DB_CONNECT_TIMEOUT', default=4, cast=int),
+            sslmode=sslmode,
+        ),
     }
 
 # Custom user model

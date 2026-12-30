@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**27 open tasks across 8 phases.** Phase 1 and Phase 2 are complete. Phase 3 has tasks 3.01–3.05 complete and 1 open task. Phases 4–8 have not started.
+**26 open tasks across 8 phases.** Phases 1–3 are complete. Phases 4–8 have not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -8,19 +8,19 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | --- | ---: | --- | --- |
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
 | 2. API and business rules | 0 | Complete (gate review) | All 15 closing checks (2.10–2.24) + full regression suite passed |
-| 3. Database performance | 1 | Open | Tasks 3.01–3.05 complete; 3.06 remaining |
+| 3. Database performance | 0 | Complete | Tasks 3.01–3.06 complete (PG 18.6 baseline, batching, bounded reads, indexes, connection budget & query limits) |
 | 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **27** | | **1 in Phase 3 and 26 in Phases 4–8** |
+| **Total** | **26** | | **Phases 4–8 remaining** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **3.06**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **4.01**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -65,7 +65,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 - [x] **3.03** Remove per-employee work from approval and disbursement. Compare 1, 100 and 500 staff and verify batched payslip and notification queries preserve amounts, uniqueness and rollback. Evidence: batched `Payslip` creation in `approve_and_lock()` (`values_list` + `bulk_create`) and `notify_employees_bulk()` in `disburse()`; verified live on temporary PostgreSQL 18.6 — `approve_and_lock`: **14 / 14 / 16 queries** and `disburse`: **9 / 10 / 14 queries** for **1 / 100 / 500 staff** (60/60 tests passing across `test_payroll_batching.py`, `test_workforce_api.py`, `test_loan_repayments.py`, `test_payment_lifecycle.py` and `test_step3.py`).
 - [x] **3.04** Bound growing history and reporting reads. Long employee histories, monthly statements and exports preserve totals while rows fetched, response size and memory stay within recorded budgets. Evidence: `export_excel()` uses `write_only=True`, `values_list` + `iterator(chunk_size=500)`, formula sanitization and `EXPORT_MAX_ROWS=10000`; `hourly_earnings()` bounds unfiltered reads to `MAX_EARNINGS_MONTHS=12` (`truncated: True`), streams named tuples and resolves rates in one query; `AttendanceReportView` enforces `MAX_RANGE_DAYS=366`; **41/41** tests passing live on disposable PostgreSQL 18.6 (`test_bounded_reads.py`, `test_effective_salary.py`, `test_dashboard_reports.py`, `test_monthly_finance.py`, `test_employee_history_pagination.py`).
 - [x] **3.05** Evaluate indexes using measured plans. Retain only demonstrated improvements with reversible migrations and write-cost checks, or document why current indexes suffice. Evidence: multi-business disposable PostgreSQL 18.6 evaluation (10 businesses, 2,000 staff, 6,000 salary structures, 1,200 payroll runs, 20,000 cash transactions, 15,000 expenses, 60,000 attendance rows) documented in [PHASE_3_INDEX_EVAL.md](PHASE_3_INDEX_EVAL.md) — added 4 composite indexes (`emp_sal_biz_emp_eff_idx` 7.8×, `payroll_run_biz_start_idx` 2.3×, `cash_tx_biz_date_crt_idx` 7.7×, `expense_biz_status_date_idx` 2.5×) and dropped duplicate `attendance__employe_6b3da7_idx` (-3.19 MB); schema-only migrations (`attendance/0002`, `expenses/0002`, `payroll/0002`) verified forward → reverse → forward on PG 18.6 with **60/60** tests passing.
-- [ ] **3.06** Size connections and set regression limits. Document the worker and connection budget, timeouts and safe pool settings, then enforce query limits for the measured routes.
+- [x] **3.06** Size connections and set regression limits. Document the worker and connection budget, timeouts and safe pool settings, then enforce query limits for the measured routes. Evidence: [PHASE_3_CONNECTION_BUDGET.md](PHASE_3_CONNECTION_BUDGET.md), `gunicorn.conf.py` (`WEB_CONCURRENCY=1`, `GUNICORN_THREADS=4`, timeouts & worker recycling), `config/settings/base.py` `build_pg_options()` (`CONN_MAX_AGE=60`, `CONN_HEALTH_CHECKS=True`, `statement_timeout=15000ms`, `lock_timeout=5000ms`, `idle_in_transaction_session_timeout=30000ms`), and `tests/test_db_budget.py` enforcing SQL query budgets for all 9 measured routes + live PG timeout enforcement; **14/14** passing on disposable PostgreSQL 18.6 (`test_db_budget.py` + `test_postgres_isolation.py`).
 
 ## Phase 4 — Caching
 

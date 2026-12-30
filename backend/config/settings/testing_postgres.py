@@ -52,6 +52,7 @@ DATABASES = {
         'HOST': PG_HOST,
         'PORT': PG_PORT,
         'CONN_MAX_AGE': 0,
+        'OPTIONS': build_pg_options(),  # noqa: F405
         'TEST': {
             'NAME': f'test_{PG_NAME}',
         },

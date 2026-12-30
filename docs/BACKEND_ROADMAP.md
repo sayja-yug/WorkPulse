@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**31 open tasks across 8 phases.** Phase 1 and Phase 2 are complete. Phase 3 has task 3.01 complete and 5 open tasks. Phases 4–8 have not started.
+**30 open tasks across 8 phases.** Phase 1 and Phase 2 are complete. Phase 3 has tasks 3.01–3.02 complete and 4 open tasks. Phases 4–8 have not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -8,19 +8,19 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | --- | ---: | --- | --- |
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
 | 2. API and business rules | 0 | Complete (gate review) | All 15 closing checks (2.10–2.24) + full regression suite passed |
-| 3. Database performance | 5 | Open | Task 3.01 complete; 3.02–3.06 remaining |
+| 3. Database performance | 4 | Open | Tasks 3.01–3.02 complete; 3.03–3.06 remaining |
 | 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **31** | | **5 in Phase 3 and 26 in Phases 4–8** |
+| **Total** | **30** | | **4 in Phase 3 and 26 in Phases 4–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **3.02**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **3.03**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -61,7 +61,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 ## Phase 3 — Database performance
 
 - [x] **3.01** Establish a disposable PostgreSQL test environment. Migration, reset and isolation checks work without deployment credentials or a remote database. Evidence: `config/settings/testing_postgres.py` (loopback-only guard, clears `DATABASE_URL`/`REDIS_URL`, ephemeral keys, `locmem` cache/mail), `docker-compose.postgres-test.yml` (`tmpfs`), and `run_disposable_pg_check.py` using a temporary `initdb` PostgreSQL 18.6 cluster on `127.0.0.1:55432` (never touches `D:\postgresssql\data` or any linked DB) — fresh `migrate`, `migrate --check`, `makemigrations --check --dry-run`, `flush --noinput`, and `pytest --ds=config.settings.testing_postgres tests/test_postgres_isolation.py -v` **10/10 passed** live on PostgreSQL 18.6, temp cluster stopped and deleted cleanly.
-- [ ] **3.02** Record a representative PostgreSQL baseline. Capture dataset size, query count, execution plans and latency for dashboard, directory, attendance, finance, payroll and history.
+- [x] **3.02** Record a representative PostgreSQL baseline. Capture dataset size, query count, execution plans and latency for dashboard, directory, attendance, finance, payroll and history. Evidence: `benchmark_postgres.py` run via `run_disposable_pg_check.py` on temporary PostgreSQL 18.6 (200 staff, 6,000 attendance rows, 1,000 punches, 100 cash entries, 50 approved expenses, 60 history rows); report and `EXPLAIN (ANALYZE, BUFFERS)` plans saved in [PHASE_3_PG_BASELINE.md](PHASE_3_PG_BASELINE.md). Key finding for 3.05: correlated `employee_salary_structures` subquery did 200 sequential scans (10.36 ms, 800 buffer hits).
 - [ ] **3.03** Remove per-employee work from approval and disbursement. Compare 1, 100 and 500 staff and verify batched payslip and notification queries preserve amounts, uniqueness and rollback.
 - [ ] **3.04** Bound growing history and reporting reads. Long employee histories, monthly statements and exports preserve totals while rows fetched, response size and memory stay within recorded budgets.
 - [ ] **3.05** Evaluate indexes using measured plans. Retain only demonstrated improvements with reversible migrations and write-cost checks, or document why current indexes suffice.

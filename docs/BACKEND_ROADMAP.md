@@ -1,26 +1,26 @@
 # WorkPulse backend roadmap
 
-**36 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, tasks 2.10–2.20 complete and 4 open tasks. Phase 3 has not started.
+**35 open tasks across 8 phases.** Phase 1 is complete. Phase 2 has 9 delivered steps, tasks 2.10–2.21 complete and 3 open tasks. Phase 3 has not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
 | Phase | Open | State | Completion evidence |
 | --- | ---: | --- | --- |
 | 1. Baseline and local safety | 0 | Complete | [Benchmark and isolation checks](PHASE_1_BACKEND.md) |
-| 2. API and business rules | 4 | Open | Tasks 2.21–2.24 plus the full regression suite |
+| 2. API and business rules | 3 | Open | Tasks 2.22–2.24 plus the full regression suite |
 | 3. Database performance | 6 | On hold | Local PostgreSQL measurements and query budgets |
 | 4. Caching | 4 | Planned | Correct results across workspaces, writes and outages |
 | 5. Background work | 5 | Planned | Safe retries, bounded workloads and recoverable jobs |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **36** | | **4 in Phase 2 and 32 in Phases 3–8** |
+| **Total** | **35** | | **3 in Phase 2 and 32 in Phases 3–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **2.21**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **2.22**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -51,7 +51,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 
 ### Account and API completion
 
-- [ ] **2.21** Complete password recovery using local mail capture. A valid single-use link changes the password, invalid or reused links fail, and requesting a reset does not reveal account existence.
+- [x] **2.21** Complete password recovery using local mail capture. A valid single-use link changes the password, invalid or reused links fail, and requesting a reset does not reveal account existence. Evidence: `apps/accounts/recovery.py` + `ForgotPasswordView`/`ResetPasswordView` using signed expiring tokens (`PASSWORD_RESET_TIMEOUT=3600`), local mail capture, row-locked single-use reset, refresh token revocation and identical enumeration-safe responses; 11/11 tests passing across `test_password_recovery.py`, `test_step6.py` and `test_session_startup.py`; Django check & migration check clean.
 - [ ] **2.22** Complete invitation delivery and acceptance using local mail capture. A permitted invitation is delivered once, expires correctly, and rechecks the inviter's grants before joining the intended company and branch.
 - [ ] **2.23** Finish pagination and error states on the employee profile. Shifts, leave, payslips, advances and employment history show all available pages for the selected employee, with no stale results after a switch.
 - [ ] **2.24** Complete full API contract coverage. Schema generation and validation finish without unresolved generator errors, warnings are fixed or explicitly explained, and tests verify the actual response forms used by web, mobile and legacy clients.

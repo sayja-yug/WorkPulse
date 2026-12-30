@@ -105,23 +105,23 @@ class SessionRefreshView(PrivateResponseMixin, TokenRefreshView):
     """Keep rotated credentials out of response caches."""
 
 
-class ForgotPasswordView(views.APIView):
-    """Request a password reset email."""
+class ForgotPasswordView(PrivateResponseMixin, views.APIView):
+    """Request a password reset email without revealing account existence."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
     def post(self, request):
+        from .recovery import send_password_reset_email
+
         serializer = ForgotPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data['email']
+        email = serializer.validated_data['email'].strip()
 
-        # Always return success to prevent email enumeration
-        try:
-            user = User.objects.get(email=email, is_active=True)
-            # TODO: Send password reset email via Celery task
-            logger.info(f'Password reset requested for {email}')
-        except User.DoesNotExist:
-            pass
+        # Always return the exact same response to prevent account enumeration.
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user:
+            send_password_reset_email(user)
+            logger.info('Password reset email dispatched.')
 
         return Response(
             {
@@ -132,15 +132,39 @@ class ForgotPasswordView(views.APIView):
         )
 
 
-class ResetPasswordView(views.APIView):
-    """Reset password using a reset token."""
+class ResetPasswordView(PrivateResponseMixin, views.APIView):
+    """Reset password using a single-use, expiring reset token."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
+    @transaction.atomic
     def post(self, request):
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        from .recovery import resolve_reset_user
+
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # TODO: Validate reset token and update password
+        user = resolve_reset_user(serializer.validated_data['token'], lock=True)
+        if not user:
+            return Response(
+                {
+                    'success': False,
+                    'error': {
+                        'code': 'VALIDATION_ERROR',
+                        'message': 'This password reset link is invalid or has expired.',
+                        'details': {'token': ['This password reset link is invalid or has expired.']},
+                    },
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user.set_password(serializer.validated_data['new_password'])
+        user.save(update_fields=['password'])
+        outstanding = list(OutstandingToken.objects.filter(user=user).only('id'))
+        if outstanding:
+            BlacklistedToken.objects.bulk_create(
+                [BlacklistedToken(token=tok) for tok in outstanding],
+                ignore_conflicts=True,
+            )
         return Response(
             {'success': True, 'data': {'message': 'Password has been reset.'}},
             status=status.HTTP_200_OK,

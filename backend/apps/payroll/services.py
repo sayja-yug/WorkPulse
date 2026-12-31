@@ -632,7 +632,9 @@ class PayrollService:
     @classmethod
     @transaction.atomic
     def approve_and_lock(cls, payroll_run, approved_by):
-        # The API holds the payroll row lock while checking the latest calculation.
+        payroll_run = PayrollRun.objects.select_for_update().get(pk=payroll_run.pk)
+        if payroll_run.status in (PayrollRun.Status.APPROVED, PayrollRun.Status.LOCKED):
+            raise ValidationError({'status': ['Payroll run is already approved or locked.']})
         item_employees = payroll_run.items.values('employee_id')
         if (AttendanceCorrection.objects.filter(
             attendance__business_id=payroll_run.business_id,

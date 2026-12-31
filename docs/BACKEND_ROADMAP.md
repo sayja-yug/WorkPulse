@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**11 open tasks across 8 phases.** Phases 1–6 are complete. Phases 7–8 have not started.
+**10 open tasks across 8 phases.** Phases 1–6 are complete. Phase 7 has task 7.01 complete and 5 open tasks. Phase 8 has not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -12,15 +12,15 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 4. Caching | 0 | Complete | Tasks 4.01–4.04 complete (classification, two-process Redis isolation, `on_commit` invalidation, stampede/outage recovery) |
 | 5. Background work | 0 | Complete | Tasks 5.01–5.05 complete ([PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md)) |
 | 6. Security and reliability | 0 | Complete | Tasks 6.01–6.06 complete ([PHASE_6_SECURITY_RELIABILITY.md](PHASE_6_SECURITY_RELIABILITY.md)) |
-| 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
+| 7. Scale and end-to-end testing | 5 | Open | Task 7.01 complete; 7.02–7.06 remaining |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **11** | | **Phases 7–8 remaining** |
+| **Total** | **10** | | **5 in Phase 7 and 5 in Phase 8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **7.01**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **7.02**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -95,7 +95,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 
 Use the targets from [SRS performance requirements](SRS.md#4-non-functional-requirements) and document the machine, concurrency, data size and repeat count for each run.
 
-- [ ] **7.01** Exercise PostgreSQL concurrency. Simultaneous corrections, leave requests, advances, salary approvals and cash writes preserve locks, balances and single decisions under rollback and retries.
+- [x] **7.01** Exercise PostgreSQL concurrency. Simultaneous corrections, leave requests, advances, salary approvals and cash writes preserve locks, balances and single decisions under rollback and retries. Evidence: `tests/test_postgres_concurrency.py` passed **5/5** live on disposable **PostgreSQL 18.6** across simultaneous correction reviews, leave approvals, advance approvals (`[200, 400]`), payroll approvals, and 7 concurrent cashbook writes/duplicate-reference retries (`₹600.00` exact); fixed missing `select_for_update()` + `APPROVED`/`LOCKED` guard in `PayrollService.approve_and_lock()`; documented in [PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md).
 - [ ] **7.02** Measure normal-load read performance. Publish results for the declared read routes against the SRS target of 95% of read API endpoints responding in under 150 ms, with cold and warm results separate.
 - [ ] **7.03** Measure the 500-employee payroll target. Calculation finishes within 10 seconds with correct totals, with approval and payment timings reported separately.
 - [ ] **7.04** Check browser performance and layouts. The agreed desktop and mobile browser profiles achieve first contentful paint under 1.2 seconds, with navigation and permission-specific dashboards checked.

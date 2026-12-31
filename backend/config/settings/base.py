@@ -268,7 +268,7 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
 ]
 CORS_ALLOWED_ORIGINS = config(
     'CORS_ALLOWED_ORIGINS',
-    default='http://localhost:5173,http://localhost:3000,https://work-pulse-ecru.vercel.app',
+    default='http://localhost:5173,http://localhost:3000,https://work-pulse-psi.vercel.app',
     cast=Csv()
 )
 CORS_ALLOW_CREDENTIALS = True
@@ -283,7 +283,7 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 # CSRF
 CSRF_TRUSTED_ORIGINS = config(
     'CSRF_TRUSTED_ORIGINS',
-    default='http://localhost:5173,http://localhost:3000,https://work-pulse-ecru.vercel.app,https://*.vercel.app,https://*.onrender.com',
+    default='http://localhost:5173,http://localhost:3000,https://work-pulse-psi.vercel.app,https://*.vercel.app,https://*.onrender.com',
     cast=Csv()
 )
 

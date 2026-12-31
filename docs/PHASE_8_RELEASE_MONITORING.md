@@ -1,4 +1,4 @@
-# Phase 8 — Release and Monitoring (`8.01`–`8.03` Complete; `8.04`–`8.05` Awaiting Owner Dashboards)
+# Phase 8 — Release and Monitoring (`8.01`–`8.03`, `8.05` Complete; `8.04` Staging Decision Pending)
 
 Tracks local release packaging rehearsal, backup/migration/rollback drills, operational monitoring, staging validation, and owner-approved production release.
 
@@ -58,18 +58,36 @@ Tracks local release packaging rehearsal, backup/migration/rollback drills, oper
 
 - **Verified:** **5/5** passing (`test_operational_monitoring.py` + `test_api_contracts.py` OpenAPI validation). *(`backend/tests/` stays local per `.gitignore`.)*
 
-### 8.04 & 8.05 — Staging & Production Release Readiness (Action Needed in Owner Dashboards)
-- **Config hardened in repo (`render.yaml`):**
-  - Added `JWT_SIGNING_KEY` (`generateValue: true`) so JWT signing is rotated independently of `SECRET_KEY`.
-  - Replaced wildcard `CORS_ALLOWED_ORIGINS="https://*.vercel.app,http://localhost:5173"` with explicit origin `https://work-pulse-ecru.vercel.app` (satisfies Phase 6.02 `validate_production_config()` startup guard).
-- **Live probe results (read-only, zero test data created):**
-  - `https://work-pulse-ecru.vercel.app` → **`DEPLOYMENT_NOT_FOUND`** on Vercel (update `CORS_ALLOWED_ORIGINS` if your live Vercel URL changed).
-  - No `render` or `vercel` CLI is installed locally, and `backend/.env` no longer sets `DATABASE_URL` (note: all **3.05** schema-only migrations were already applied and verified on `workpulse_db_renewal` with zero pending migrations and zero data changes).
-- **Remaining Owner Steps to Complete `8.04` (Staging) & `8.05` (Production):**
-  1. **Staging (`8.04`):** Create isolated Render staging web service + Postgres (+ Redis if testing multi-worker cache/Celery) and Vercel preview deploy. Set strong rotated `SECRET_KEY`, `JWT_SIGNING_KEY`, exact `ALLOWED_HOSTS`, exact `CORS_ALLOWED_ORIGINS`, `USE_SQLITE=False`, `DEBUG=False`, `DJANGO_SETTINGS_MODULE=config.settings.production`. Verify `/api/v1/health/` → `200`, login/company switch, and `/api/v1/health/metrics/` (as superadmin).
-  2. **Production (`8.05`):**
-     - Take a pre-release Render PostgreSQL snapshot/backup.
-     - Deploy exact GitHub `master` revision to Render (`build.sh` runs `migrate --check`, zero demo seeding) and Vercel (`frontend/`, `npm run build`).
-     - Run read-only checks only: `GET /api/v1/health/` (`200`), `GET /api/v1/businesses/public-list/` (`200`), superadmin `GET /api/v1/health/metrics/` (`overall_status: healthy`), and confirm zero unexpected `5xx` errors or audit failures.
-     - Do **not** add test/demo data in production.
-     - If any **8.02** stop condition triggers, roll back Render deploy to previous commit immediately.
+### 8.04 — Isolated Staging Release (Decision / Setup Pending)
+- **Status:** No separate isolated Render staging web service / database currently exists (pre-release verification ran locally on disposable PostgreSQL 18.6, loopback Redis, and production-like `manage.py check --deploy` + `collectstatic` across Phases 3–8.02).
+- **To close 8.04:** Either provision an isolated staging service (Render staging web service + PG + Vercel preview) and run smoke checks, **or** explicitly record a scope decision waiving separate staging for single-environment deployment.
+
+### 8.05 — Production Release Verification (Complete — Read-Only Live Checks)
+- **Deployed Git revision:** `89d2394bb49aa173817e67131e2ba52ce741836a` (`master`).
+- **Live URLs:**
+  - Render API: `https://workpulse-api-5jxb.onrender.com`
+  - Vercel Frontend: `https://work-pulse-psi.vercel.app` (verified live bundle `/assets/index-DXp_03ec.js` targets `https://workpulse-api-5jxb.onrender.com`).
+- **Dashboard fix applied during rollout:** Replaced wildcard `CORS_ALLOWED_ORIGINS` (`https://*.vercel.app,http://localhost:5173`) and removed trailing `/` so Render Dashboard now uses exact origin `https://work-pulse-psi.vercel.app` (fixed `validate_production_config()` wildcard error and `corsheaders.E014`). Stale `https://work-pulse-ecru.vercel.app` URL replaced in `render.yaml` and `backend/config/settings/base.py`.
+- **Read-only live probes (zero test/demo data created, zero DB writes):**
+
+| Check | Status | Latency | Key Headers / Evidence |
+| --- | ---: | ---: | --- |
+| `GET /api/v1/health/` (Vercel origin) | **200** | 737 ms (warm: 439–571 ms) | `database: connected`, `PostgreSQL`, `database_check_ms: 15.7` (warm: `1.7`), `ACAO=https://work-pulse-psi.vercel.app`, `ACAC=true`, `XCTO=nosniff`, `XFO=DENY`, `HSTS=max-age=31536000; includeSubDomains; preload` |
+| `GET /api/v1/health/` (`https://evil.example.com`) | **200** | 1,122 ms | `ACAO=None` (**untrusted origin blocked**) |
+| `GET /api/v1/businesses/public-list/` (Vercel origin) | **200** | 1,189 ms (warm: 421–1,147 ms) | Real DB tenant returned (`Polaris Technologies`), `CC=private, no-store`, `ACAO=https://work-pulse-psi.vercel.app` |
+| `OPTIONS /api/v1/businesses/public-list/` | **200** | 452 ms | Preflight allows `authorization`, `x-business-id`, `x-attendance-version`, `x-attendance-day` |
+| `OPTIONS /api/v1/auth/login/` | **200** | 445 ms | Preflight allows `POST` + `content-type` |
+| `GET /api/v1/health/metrics/` (unauth) | **401** | 501 ms | `NOT_AUTHENTICATED`, `CC=private, no-store` |
+| `GET /api/v1/health/workers/` (unauth) | **401** | 456 ms | `NOT_AUTHENTICATED`, `CC=private, no-store` |
+| `GET /api/v1/auth/me/` (unauth) | **401** | 514 ms | `NOT_AUTHENTICATED`, `CC=private, no-store` |
+| `GET /api/v1/employees/` (unauth) | **401** | 472 ms | `NOT_AUTHENTICATED`, `CC=private, no-store` |
+| `GET /api/v1/schema/` (public) | **404** | 476 ms | OpenAPI schema not publicly exposed |
+| `GET https://work-pulse-psi.vercel.app/` | **200** | 528 ms | `HSTS=max-age=63072000; includeSubDomains; preload` |
+
+- **Accepted Residual Risks & Post-Release Follow-Ups:**
+  1. **Secret rotation:** Rotate `SECRET_KEY` and add an independent `JWT_SIGNING_KEY` (≥ 32 chars) in Render Dashboard (previous `SECRET_KEY` and partial `DATABASE_URL` password were visible in a shared screenshot; rotate DB password if screenshot is shared outside this session).
+  2. **Separate staging (`8.04`):** No isolated staging environment provisioned yet.
+  3. **Render PG backup check:** Confirm automated/manual PostgreSQL backup policy in Render Dashboard.
+  4. **Free-tier network RTT & cold starts:** DB check itself is **1.7–15.7 ms**; external India↔Oregon HTTPS RTT averages **421–571 ms** warm on Render free tier.
+  5. **Docker CLI:** Not installed on the Windows host (`docker build` to run in CI/Docker host).
+  6. **Reporting routes (`7.02`):** `Reports overview` (542.56 ms) and `Monthly ledger` (472.17 ms) remain follow-up optimization items vs 150 ms target.

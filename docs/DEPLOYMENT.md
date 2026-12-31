@@ -1,81 +1,87 @@
 # WorkPulse Deployment Guide & Infrastructure Architecture
 
-## 1. Production Architecture Overview
-- **Frontend:** Vercel / Netlify / Cloudflare Pages (Static SPA with edge caching and HTML5 push-state rewrites)
-- **Backend:** Render / Railway / AWS ECS (Gunicorn WSGI server running behind Nginx / Cloudflare reverse proxy)
-- **Database:** Neon Serverless PostgreSQL / AWS RDS PostgreSQL 15+ with connection pooling (PgBouncer)
-- **Cache & Async Queue:** Upstash Redis / Redis Cloud 7+
-- **Object Storage:** AWS S3 / Cloudflare R2 / MinIO for KYC docs, selfie clock-ins, receipts, and generated PDF payslips.
+## 1. Live Production Architecture
+
+- **Frontend (Vercel):** `https://work-pulse-psi.vercel.app` (Static Vite SPA with `frontend/vercel.json` rewrite)
+- **Backend API (Render):** `https://workpulse-api-5jxb.onrender.com` (Python 3.11.9, Gunicorn + WhiteNoise, `rootDir: backend`)
+- **Database (Render PostgreSQL):** Managed PostgreSQL with `CONN_MAX_AGE=60`, `CONN_HEALTH_CHECKS=True`, and query/lock timeouts configured in `backend/config/settings/base.py`
+- **Cache & Async Queue (Optional Redis + Celery):** Fail-open Redis cache (`common/cache.py`) and Celery worker/Beat (`config/celery.py`)
+- **Object Storage (Optional):** S3-compatible storage when `USE_S3=True`
+
+> See [render.yaml](../render.yaml) and [PHASE_8_RELEASE_MONITORING.md](PHASE_8_RELEASE_MONITORING.md) for the exact release configuration, verified probe results, and rollback runbook.
 
 ---
 
-## 2. Environment Configuration
+## 2. Production Environment Variables
 
-### Backend Environment Variables (`.env.production`)
+Startup validation (`backend/config/settings/security.py`) runs on import in `config.settings.production` and fails fast if any value is missing or unsafe.
+
+### Backend (Render Dashboard / `render.yaml`)
 ```ini
+PYTHON_VERSION=3.11.9
 DEBUG=False
-SECRET_KEY=production-crypto-strong-random-key-64-bytes
-ALLOWED_HOSTS=api.workpulse.com,workpulse-api.onrender.com
-DATABASE_URL=postgresql://user:pass@ep-cool-db.us-east-2.aws.neon.tech/workpulse?sslmode=require
-REDIS_URL=rediss://default:token@cool-redis.upstash.io:6379
-JWT_SIGNING_KEY=another-strong-crypto-key
-CORS_ALLOWED_ORIGINS=https://app.workpulse.com,https://workpulse.vercel.app
-CSRF_TRUSTED_ORIGINS=https://app.workpulse.com,https://workpulse.vercel.app
+DJANGO_SETTINGS_MODULE=config.settings.production
+USE_SQLITE=False
+SECRET_KEY=<strong-random-32+-chars>
+JWT_SIGNING_KEY=<separate-strong-random-32+-chars>
+DATABASE_URL=postgresql://<user>:<password>@<host>/<db>?sslmode=require
+ALLOWED_HOSTS=.onrender.com,localhost,127.0.0.1
+CORS_ALLOWED_ORIGINS=https://work-pulse-psi.vercel.app
+CORS_ALLOW_ALL_ORIGINS=False
+```
+
+Rules enforced by `validate_production_config()`:
+- **No wildcards (`*`)** in `ALLOWED_HOSTS` or `CORS_ALLOWED_ORIGINS` (use `.onrender.com` leading-dot syntax for Render hosts; Vercel preview domains are handled by `CORS_ALLOWED_ORIGIN_REGEXES`).
+- **No trailing slash (`/`)** on origins in `CORS_ALLOWED_ORIGINS` (avoids `corsheaders.E014`).
+- `SECRET_KEY` and `JWT_SIGNING_KEY` must each be **≥ 32 characters** with no placeholder markers.
+- `USE_SQLITE=False` and valid PostgreSQL `DATABASE_URL` required.
+
+Optional integrations:
+```ini
+REDIS_URL=rediss://default:<token>@<host>:6379
 USE_S3=True
-AWS_ACCESS_KEY_ID=AKIA...
-AWS_SECRET_ACCESS_KEY=secret...
-AWS_STORAGE_BUCKET_NAME=workpulse-production-assets
-AWS_S3_REGION_NAME=ap-south-1
-SENTRY_DSN=https://example@sentry.io/123456
+AWS_ACCESS_KEY_ID=<key>
+AWS_SECRET_ACCESS_KEY=<secret>
+AWS_STORAGE_BUCKET_NAME=<bucket>
+AWS_S3_REGION_NAME=<region>
+SENTRY_DSN=<dsn>
 DEFAULT_FROM_EMAIL=notifications@workpulse.com
 ```
 
-### Frontend Environment Variables (`.env.production`)
+### Frontend (Vercel)
 ```ini
-VITE_API_BASE_URL=https://api.workpulse.com/api/v1
+VITE_API_BASE_URL=https://workpulse-api-5jxb.onrender.com
 VITE_APP_TITLE=WorkPulse
 ```
 
 ---
 
-## 3. Deployment Steps
+## 3. Build & Start Commands
 
-### Backend on Render
-1. Connect GitHub repository to Render Web Service.
-2. Build command:
-   ```bash
-   pip install -r backend/requirements/production.txt && python backend/manage.py collectstatic --noinput
-   ```
-3. Start command:
-   ```bash
-   cd backend && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 4 --threads 2 --timeout 120
-   ```
-4. Add Pre-Deploy Command:
-   ```bash
-   python backend/manage.py migrate
-   ```
+### Backend on Render (`rootDir: backend`)
+- **Build Command:** `bash build.sh`
+  - Installs `requirements/production.txt`
+  - Runs `python manage.py collectstatic --no-input`
+  - Runs `python manage.py migrate --check` (**no demo-data seeding**)
+- **Start Command:** `gunicorn config.wsgi:application --bind 0.0.0.0:$PORT` (tuned via `backend/gunicorn.conf.py`: `WEB_CONCURRENCY=1`, `GUNICORN_THREADS=4`, worker recycling & graceful timeouts)
+- **Health Check Path:** `/api/v1/health/`
 
-### Frontend on Vercel
-1. Set Root Directory to `frontend`.
-2. Build Command: `npm run build`
-3. Output Directory: `dist`
-4. Configure `vercel.json` SPA rewrite:
-```json
-{
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
-```
+### Frontend on Vercel (`rootDir: frontend`)
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+- **SPA Rewrite (`frontend/vercel.json`):** routes all paths to `/index.html`
 
 ---
 
-## 4. Production Readiness Checklist
-- [x] HTTPS enforced everywhere with HSTS enabled
-- [x] Zero hardcoded secrets in repository
-- [x] Database migrations verified against PostgreSQL
-- [x] Multi-tenant isolation verified with automated test suites
-- [x] Rate limiting active on authentication endpoints (30/min anon, 120/min auth)
-- [x] Health check endpoint `/api/health/` returns database connectivity status
-- [x] Dockerfile & docker-compose configurations ready for containerized execution
+## 4. Production Verification Checklist
 
+- [x] `validate_production_config()` blocks weak keys, `DEBUG=True`, SQLite, and wildcard hosts/CORS
+- [x] HTTPS enforced everywhere with HSTS (`max-age=31536000; includeSubDomains; preload`), `nosniff`, and `X-Frame-Options: DENY`
+- [x] Zero hardcoded secrets and zero demo-data seeding in build/deploy scripts
+- [x] Exact CORS allowlist verified live (`https://work-pulse-psi.vercel.app` allowed, untrusted origin blocked, preflight `200`)
+- [x] `GET /api/v1/health/` returns `200` with PostgreSQL connectivity status
+- [x] Unauthenticated `/api/v1/health/metrics/`, `/api/v1/health/workers/`, `/api/v1/auth/me/`, and `/api/v1/employees/` return `401`
+- [x] Public `/api/v1/schema/` returns `404`
+- [x] Rate limiting active on auth endpoints (`auth_login`, `auth_recovery`, `auth_refresh`, `auth_invite`)
+- [ ] Rotate `SECRET_KEY` and add an independent `JWT_SIGNING_KEY` in Render Dashboard
+- [ ] Confirm automated/manual PostgreSQL backup policy in Render Dashboard

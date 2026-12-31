@@ -84,6 +84,26 @@ class CheckInPunchSerializer(serializers.Serializer):
     selfie = serializers.ImageField(required=False, allow_null=True)
     device_info = serializers.JSONField(required=False, default=dict)
 
+    def validate_selfie(self, value):
+        from common.uploads import SELFIE_EXTENSIONS, SELFIE_MAX_BYTES, validate_uploaded_file
+        return validate_uploaded_file(
+            value, allowed_extensions=SELFIE_EXTENSIONS, max_bytes=SELFIE_MAX_BYTES,
+        )
+
+    def validate(self, attrs):
+        lat = attrs.get('latitude')
+        lon = attrs.get('longitude')
+        acc = attrs.get('accuracy')
+        if (lat is None) != (lon is None):
+            raise serializers.ValidationError({'latitude': 'Provide both latitude and longitude together.'})
+        if lat is not None and not (-90 <= lat <= 90):
+            raise serializers.ValidationError({'latitude': 'Latitude must be between -90 and 90.'})
+        if lon is not None and not (-180 <= lon <= 180):
+            raise serializers.ValidationError({'longitude': 'Longitude must be between -180 and 180.'})
+        if acc is not None and not (0 <= acc <= 5000):
+            raise serializers.ValidationError({'accuracy': 'Accuracy must be between 0 and 5000 meters.'})
+        return attrs
+
 
 class CorrectionQuery(StaffQuery):
     status = serializers.ChoiceField(choices=AttendanceCorrection.Status.choices, required=False)

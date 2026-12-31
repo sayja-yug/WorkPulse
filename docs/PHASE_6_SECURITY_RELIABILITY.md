@@ -1,4 +1,4 @@
-# Phase 6 — Security and Reliability (`6.01`–`6.03`, In Progress)
+# Phase 6 — Security and Reliability (`6.01`–`6.04`, In Progress)
 
 Tracks role/tenant access verification, safe startup config, auth controls across workers, document/GPS/selfie evidence protection, audit trails, and destructive command guards.
 
@@ -43,8 +43,20 @@ Tracks role/tenant access verification, safe startup config, auth controls acros
 - Verified **two separate Django OS processes** sharing a DB + loopback TCP RESP2 Redis server (`tests/test_auth_controls_cross_process.py`): rotated token replay (`401`), logout revocation (`401`), password reset revocation (`401`), and shared `auth_login`/`auth_recovery`/`auth_invite` rate limits (`429`).
 - **Verified:** cross-process auth test (**1/1**), `test_password_recovery.py` + `test_invitations.py` + `test_session_startup.py` (**8/8**), frontend cross-tab `session.test.js` (**7/7**).
 
+### 6.04 — Documents, GPS & Selfie Evidence Protection
+- Added `backend/common/uploads.py` (`validate_uploaded_file()`, `make_download_token()`, `verify_download_token()`):
+  - Rejects unsupported extensions, empty files, and oversized uploads (`> 10 MB` documents, `> 5 MB` selfies); strips path traversal (`../`).
+  - Short-lived HMAC-signed download tokens (`TimestampSigner`, TTL `300s`).
+- Hardened `EmployeeDocumentSerializer` (`validate_file()`) and `EmployeeDocumentViewSet`:
+  - Added `GET /api/v1/employees/documents/{id}/download-link/` (`permission_map: ['employee.view']`, branch/bank-scoped via `get_object()`).
+  - Added `GET /api/v1/employees/documents/download/?token=...` streaming attachments with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`; tampered/expired tokens return `403`.
+- Hardened `CheckInPunchSerializer` (`apps/attendance/serializers.py`):
+  - Requires `latitude` and `longitude` together (`[-90, 90]`, `[-180, 180]`), `accuracy` in `[0, 5000]m`, and selfie extension in `{.jpg, .jpeg, .png, .webp}` ≤ `5 MB`.
+  - **Capture acceptance:** valid mobile GPS+selfie and web no-GPS check-in pass cleanly; invalid coordinates/selfies are rejected.
+- **Retention policy note:** private documents & punch evidence stay scoped per company/branch and are removed via soft/hard offboarding retention policies defined before public launch (`S3` private ACL + `AWS_QUERYSTRING_EXPIRE=3600` already enforced when `USE_S3=True`).
+- **Verified:** **5/5** passing (`test_evidence_protection.py` + `test_api_contracts.py` OpenAPI validation).
+
 ## Remaining Phase 6 Tasks
 
-- **6.04:** Protect documents, GPS and selfie evidence.
 - **6.05:** Complete the audit trail.
 - **6.06:** Guard destructive and setup commands.

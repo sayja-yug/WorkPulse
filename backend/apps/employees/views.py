@@ -515,6 +515,7 @@ class EmployeeDocumentViewSet(PrivateListMixin, viewsets.ModelViewSet):
     permission_map = {
         'list': ['employee.view'], 'retrieve': ['employee.view'], 'create': ['employee.update'],
         'update': ['employee.update'], 'partial_update': ['employee.update'], 'destroy': ['employee.update'],
+        'download_link': ['employee.view'],
     }
 
     def _employees(self):
@@ -550,3 +551,45 @@ class EmployeeDocumentViewSet(PrivateListMixin, viewsets.ModelViewSet):
         if serializer.validated_data.get('document_type') == EmployeeDocument.DocType.BANK_STATEMENT:
             if not PermissionService.has_permissions(self.request.user, self.request.business, ['employee.view_bank']):
                 raise PermissionDenied('Bank details permission is required.')
+
+    @extend_schema(responses={200: {'type': 'object'}})
+    @action(detail=True, methods=['get'], url_path='download-link')
+    def download_link(self, request, pk=None):
+        """Issue a short-lived signed download URL for an authorized employee document."""
+        from common.uploads import DEFAULT_DOWNLOAD_TTL, make_download_token
+        doc = self.get_object()
+        token = make_download_token(doc.pk, request.business.pk)
+        return Response({
+            'download_url': f'/api/v1/employees/documents/download/?token={token}',
+            'expires_in_seconds': DEFAULT_DOWNLOAD_TTL,
+            'file_name': doc.file_name,
+        })
+
+    @extend_schema(responses={200: {'type': 'string', 'format': 'binary'}})
+    @action(
+        detail=False, methods=['get'], url_path='download',
+        permission_classes=[permissions.AllowAny], authentication_classes=[],
+    )
+    def download(self, request):
+        """Stream a private document using a valid, unexpired signed token."""
+        import os
+        from django.http import FileResponse
+        from common.uploads import DEFAULT_DOWNLOAD_TTL, verify_download_token
+
+        token = request.query_params.get('token', '')
+        try:
+            payload = verify_download_token(token, max_age=DEFAULT_DOWNLOAD_TTL)
+        except ValueError as exc:
+            msg = 'Download link has expired.' if str(exc) == 'expired' else 'Invalid download link.'
+            return Response({'error': {'message': msg}}, status=status.HTTP_403_FORBIDDEN)
+
+        doc = EmployeeDocument.objects.filter(
+            pk=payload['doc'], employee__business_id=payload['biz'],
+        ).first()
+        if not doc or not doc.file:
+            return Response({'error': {'message': 'Document not found.'}}, status=status.HTTP_404_NOT_FOUND)
+        safe_name = os.path.basename(doc.file_name or doc.file.name).replace('"', '')
+        response = FileResponse(doc.file.open('rb'), as_attachment=True, filename=safe_name)
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response

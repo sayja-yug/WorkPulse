@@ -290,6 +290,10 @@ class EmployeeDocumentSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'uploaded_by', 'created_at', 'updated_at']
 
+    def validate_file(self, value):
+        from common.uploads import validate_uploaded_file
+        return validate_uploaded_file(value)
+
 
 class EmploymentHistorySerializer(serializers.ModelSerializer):
     changed_by_name = serializers.CharField(source='changed_by.full_name', read_only=True)

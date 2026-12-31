@@ -1,4 +1,4 @@
-# Phase 6 — Security and Reliability (`6.01`, In Progress)
+# Phase 6 — Security and Reliability (`6.01`–`6.02`, In Progress)
 
 Tracks role/tenant access verification, safe startup config, auth controls across workers, document/GPS/selfie evidence protection, audit trails, and destructive command guards.
 
@@ -13,9 +13,28 @@ Tracks role/tenant access verification, safe startup config, auth controls acros
 - **Real bug found & fixed:** `EmployeeDocumentViewSet.get_serializer()` in `apps/employees/views.py` raised a **500 `AttributeError`** on `GET /api/v1/employees/documents/` (`ListSerializer` has no `.fields`). Fixed to unwrap `getattr(serializer, 'child', serializer)`, added `.order_by('-created_at', 'pk')`, and added `PrivateListMixin` (`Cache-Control: private, no-store`).
 - **Verified:** **33/33** passing (`test_role_tenant_matrix.py`, `test_workforce_api.py`).
 
+### 6.02 — Safe Production Configuration & Secret Inventory
+- Added `backend/config/settings/security.py` (`validate_production_config()`) and wired it into `backend/config/settings/production.py`:
+  - Defaults `CORS_ALLOW_ALL_ORIGINS` to `False`, removes wildcard defaults from `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS`.
+  - Fails fast (`ImproperlyConfigured`) on `DEBUG=True`, missing/placeholder/short (`< 32` chars) `SECRET_KEY` or `JWT_SIGNING_KEY`, empty or wildcard `ALLOWED_HOSTS` / `CORS_ALLOWED_ORIGINS`, `CORS_ALLOW_ALL_ORIGINS=True`, SQLite engine, or blank `DATABASE_URL`.
+- **Git hygiene verified:** `git ls-files '*env*'` confirms neither `backend/.env` nor `frontend/.env` is tracked.
+- **Credential Inventory (key names only — zero secret values recorded):**
+
+| Variable | Scope | Pre-release rotation status |
+| --- | --- | --- |
+| `DATABASE_URL` | Render PostgreSQL (`workpulse_db_renewal`) | **Rotate before public launch** if credentials ever lived on developer machines; restrict to Render private env |
+| `SECRET_KEY` | Django signing/sessions/reset tokens | **Use Render-generated strong secret** (≥ 32 chars, distinct from local `.env`) |
+| `JWT_SIGNING_KEY` | JWT HS256 signing | **Generate & rotate independently** of `SECRET_KEY` (≥ 32 chars) |
+| `REDIS_URL` / `CELERY_BROKER_URL` | Shared cache & Celery broker | **Provision dedicated managed Redis** with TLS (`rediss://`) before multi-instance release |
+| `EMAIL_HOST_PASSWORD` | SMTP delivery (reset & invite mail) | **Use provider-scoped API key/app password** in Render env only |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Optional private S3 storage (`USE_S3=True`) | **Least-privilege IAM user** scoped to the single private bucket |
+| `SENTRY_DSN` | Error monitoring | Set in Render env (`send_default_pii=False` already enabled) |
+
+- **Deployment note:** `render.yaml` currently sets `CORS_ALLOWED_ORIGINS="https://*.vercel.app,http://localhost:5173"` — replace the wildcard with the exact production frontend origin (e.g. `https://work-pulse-ecru.vercel.app`) before release so `production.py` passes startup validation.
+- **Verified:** **16/16** passing (`tests/test_security_config.py`, including fresh subprocess `production.py` startup rejection).
+
 ## Remaining Phase 6 Tasks
 
-- **6.02:** Enforce safe configuration and secret handling.
 - **6.03:** Verify authentication controls across processes.
 - **6.04:** Protect documents, GPS and selfie evidence.
 - **6.05:** Complete the audit trail.

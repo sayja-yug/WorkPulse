@@ -3,8 +3,22 @@ import sentry_sdk
 from sentry_sdk.integrations.django import DjangoIntegration
 
 from .base import *  # noqa: F401,F403
+from .security import validate_production_config
 
 DEBUG = False
+CORS_ALLOW_ALL_ORIGINS = config('CORS_ALLOW_ALL_ORIGINS', default=False, cast=bool)  # noqa: F405
+ALLOWED_HOSTS = [h.strip() for h in config('ALLOWED_HOSTS', default='', cast=Csv()) if h.strip()]  # noqa: F405
+CORS_ALLOWED_ORIGINS = [o.strip() for o in config('CORS_ALLOWED_ORIGINS', default='', cast=Csv()) if o.strip()]  # noqa: F405
+
+validate_production_config(
+    debug=DEBUG,
+    secret_key=SECRET_KEY,  # noqa: F405
+    jwt_signing_key=SIMPLE_JWT.get('SIGNING_KEY'),  # noqa: F405
+    allowed_hosts=ALLOWED_HOSTS,
+    cors_allow_all_origins=CORS_ALLOW_ALL_ORIGINS,
+    cors_allowed_origins=CORS_ALLOWED_ORIGINS,
+    db_engine=DATABASES.get('default', {}).get('ENGINE', ''),  # noqa: F405
+)
 
 # Security
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

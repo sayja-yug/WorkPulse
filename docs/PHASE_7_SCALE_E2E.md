@@ -1,4 +1,4 @@
-# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.04`, In Progress)
+# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.05`, In Progress)
 
 Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payroll target, browser performance/layouts, end-to-end journeys, and repeatable regression runs.
 
@@ -67,7 +67,17 @@ Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payro
 
 - **Verified:** `npm run typecheck` **0 errors**, `node --test src/api/*.test.js` **21/21 passed**, `vite build` clean. Authenticated permission-specific navigation/dashboard checks run via unit & API RBAC tests (`test_role_tenant_matrix.py`, `session.test.js`); full end-to-end journeys follow in **7.05**.
 
+### 7.05 — End-to-End Journeys Against Local Services
+- Added `backend/tests/test_e2e_journeys.py` and executed live on disposable **PostgreSQL 18.6** (`run_disposable_pg_check.py`):
+  - Owner & employee JWT sign-in, `/me/businesses/`, and company switch (`Alpha ↔ Beta`)
+  - Branch, department, designation, employee, and effective salary structure creation
+  - Attendance mark → employee correction request → owner `PATCH` approval
+  - Leave request → owner approval
+  - Payroll run create → `calculate` → `approve` (`Payslip`) → `disburse` (`SalaryPayment`); employee sees own payslip only
+  - Reports (`overview`, `punches`), monthly ledger, cashbook entry + reversal
+  - Logout blacklists refresh token (`401` on replay)
+- **Verified:** **1/1 passed live on PostgreSQL 18.6** (12.20 s).
+
 ## Remaining Phase 7 Tasks
 
-- **7.05:** Run end-to-end journeys against local services.
 - **7.06:** Make the regression run repeatable.

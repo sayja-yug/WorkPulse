@@ -11,6 +11,7 @@ from rest_framework import generics, permissions, serializers, status, views
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -75,6 +76,8 @@ SESSION_FIELDS = {
 class LoginView(PrivateResponseMixin, TokenObtainPairView):
     """Login with email and password, returns JWT tokens."""
     serializer_class = CustomTokenObtainPairSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_login'
 
     @extend_schema(parameters=[SESSION_OPTION], responses=responses(success(obj(
         **fields('string', 'access refresh'), **SESSION_FIELDS,
@@ -105,12 +108,16 @@ class LogoutView(PrivateResponseMixin, views.APIView):
 
 class SessionRefreshView(PrivateResponseMixin, TokenRefreshView):
     """Keep rotated credentials out of response caches."""
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_refresh'
 
 
 class ForgotPasswordView(PrivateResponseMixin, views.APIView):
     """Request a password reset email without revealing account existence."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_recovery'
 
     @extend_schema(request=ForgotPasswordSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request):
@@ -139,6 +146,8 @@ class ResetPasswordView(PrivateResponseMixin, views.APIView):
     """Reset password using a single-use, expiring reset token."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_recovery'
 
     @extend_schema(request=ResetPasswordSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
@@ -613,6 +622,8 @@ class InvitationAcceptView(PrivateResponseMixin, views.APIView):
     """Accept an invitation and join the business."""
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_invite'
 
     @extend_schema(request=InvitationAcceptSerializer, responses=OpenApiTypes.OBJECT)
     @transaction.atomic

@@ -13,8 +13,8 @@ os.environ.update(
     REDIS_URL='',
     CELERY_BROKER_URL='memory://',
     CELERY_RESULT_BACKEND='cache+memory://',
-    SECRET_KEY=secrets.token_urlsafe(48),
-    JWT_SIGNING_KEY=secrets.token_urlsafe(48),
+    SECRET_KEY=os.environ.get('LOCAL_TEST_SECRET_KEY') or secrets.token_urlsafe(48),
+    JWT_SIGNING_KEY=os.environ.get('LOCAL_TEST_JWT_KEY') or secrets.token_urlsafe(48),
 )
 
 from .base import *  # noqa: E402,F403
@@ -52,4 +52,11 @@ CACHES = {
 
 EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 CELERY_TASK_ALWAYS_EAGER = True
-REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {'anon': '1000/minute', 'user': '5000/minute'}  # noqa: F405
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {  # noqa: F405
+    'anon': '1000/minute',
+    'user': '5000/minute',
+    'auth_login': '1000/minute',
+    'auth_recovery': '1000/minute',
+    'auth_refresh': '1000/minute',
+    'auth_invite': '1000/minute',
+}

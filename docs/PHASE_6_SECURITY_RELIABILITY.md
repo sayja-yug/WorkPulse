@@ -1,4 +1,4 @@
-# Phase 6 — Security and Reliability (`6.01`–`6.02`, In Progress)
+# Phase 6 — Security and Reliability (`6.01`–`6.03`, In Progress)
 
 Tracks role/tenant access verification, safe startup config, auth controls across workers, document/GPS/selfie evidence protection, audit trails, and destructive command guards.
 
@@ -33,9 +33,18 @@ Tracks role/tenant access verification, safe startup config, auth controls acros
 - **Deployment note:** `render.yaml` currently sets `CORS_ALLOWED_ORIGINS="https://*.vercel.app,http://localhost:5173"` — replace the wildcard with the exact production frontend origin (e.g. `https://work-pulse-ecru.vercel.app`) before release so `production.py` passes startup validation.
 - **Verified:** **16/16** passing (`tests/test_security_config.py`, including fresh subprocess `production.py` startup rejection).
 
+### 6.03 — Cross-Process Authentication Controls
+- Added dedicated Redis-backed DRF `ScopedRateThrottle` limits in `config/settings/base.py` and `apps/accounts/views.py`:
+  - `auth_login`: `10/minute` (`LoginView`)
+  - `auth_recovery`: `5/minute` (`ForgotPasswordView`, `ResetPasswordView`)
+  - `auth_refresh`: `30/minute` (`SessionRefreshView`)
+  - `auth_invite`: `10/minute` (`InvitationAcceptView`)
+- Updated `config/settings/testing.py`, `testing_postgres.py`, and `testing_redis.py` with permissive test rates plus ephemeral `LOCAL_TEST_SECRET_KEY` / `LOCAL_TEST_JWT_KEY` support for sibling test workers (still 100% isolated from `.env`).
+- Verified **two separate Django OS processes** sharing a DB + loopback TCP RESP2 Redis server (`tests/test_auth_controls_cross_process.py`): rotated token replay (`401`), logout revocation (`401`), password reset revocation (`401`), and shared `auth_login`/`auth_recovery`/`auth_invite` rate limits (`429`).
+- **Verified:** cross-process auth test (**1/1**), `test_password_recovery.py` + `test_invitations.py` + `test_session_startup.py` (**8/8**), frontend cross-tab `session.test.js` (**7/7**).
+
 ## Remaining Phase 6 Tasks
 
-- **6.03:** Verify authentication controls across processes.
 - **6.04:** Protect documents, GPS and selfie evidence.
 - **6.05:** Complete the audit trail.
 - **6.06:** Guard destructive and setup commands.

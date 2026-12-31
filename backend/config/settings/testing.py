@@ -16,4 +16,11 @@ ALLOWED_HOSTS = ['testserver', 'localhost', '127.0.0.1']
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
 EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 CELERY_TASK_ALWAYS_EAGER = True
-REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {'anon': '1000/minute', 'user': '5000/minute'}
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
+    'anon': '1000/minute',
+    'user': '5000/minute',
+    'auth_login': '1000/minute',
+    'auth_recovery': '1000/minute',
+    'auth_refresh': '1000/minute',
+    'auth_invite': '1000/minute',
+}

@@ -227,6 +227,10 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '30/minute',
         'user': '120/minute',
+        'auth_login': '10/minute',
+        'auth_recovery': '5/minute',
+        'auth_refresh': '30/minute',
+        'auth_invite': '10/minute',
     },
     'EXCEPTION_HANDLER': 'common.exceptions.custom_exception_handler',
     'DEFAULT_RENDERER_CLASSES': (

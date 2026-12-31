@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**15 open tasks across 8 phases.** Phases 1–5 are complete. Phase 6 has tasks 6.01–6.02 complete and 4 open tasks. Phases 7–8 have not started.
+**14 open tasks across 8 phases.** Phases 1–5 are complete. Phase 6 has tasks 6.01–6.03 complete and 3 open tasks. Phases 7–8 have not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -11,16 +11,16 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 3. Database performance | 0 | Complete | Tasks 3.01–3.06 complete (PG 18.6 baseline, batching, bounded reads, indexes, connection budget & query limits) |
 | 4. Caching | 0 | Complete | Tasks 4.01–4.04 complete (classification, two-process Redis isolation, `on_commit` invalidation, stampede/outage recovery) |
 | 5. Background work | 0 | Complete | Tasks 5.01–5.05 complete ([PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md)) |
-| 6. Security and reliability | 4 | Open | Tasks 6.01–6.02 complete; 6.03–6.06 remaining |
+| 6. Security and reliability | 3 | Open | Tasks 6.01–6.03 complete; 6.04–6.06 remaining |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **15** | | **4 in Phase 6 and 11 in Phases 7–8** |
+| **Total** | **14** | | **3 in Phase 6 and 11 in Phases 7–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **6.03**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **6.04**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -86,7 +86,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 
 - [x] **6.01** Complete the role and tenant test matrix. Owner, HR, accountant, branch, team, employee and platform scenarios verify allowed and denied API operations including exports and private files. Evidence: `tests/test_role_tenant_matrix.py` verifies all 7 personas + anonymous + cross-company `X-Business-ID` boundaries across directory, exports, private bank/ID documents, payroll, ledger, audit logs, owner settings, and platform controls; fixed a real **500 `AttributeError`** on `GET /api/v1/employees/documents/` (`ListSerializer`), added deterministic ordering and `PrivateListMixin` (`private, no-store`); documented in [PHASE_6_SECURITY_RELIABILITY.md](PHASE_6_SECURITY_RELIABILITY.md); **33/33** passing with `test_workforce_api.py`.
 - [x] **6.02** Enforce safe configuration and secret handling. Local production-like startup rejects missing keys and unrestricted hosts or origins, and the credential inventory identifies any provider rotation needed before release. Evidence: added `validate_production_config()` in `config/settings/security.py` and wired into `config/settings/production.py` (rejects `DEBUG=True`, weak/placeholder `SECRET_KEY`/`JWT_SIGNING_KEY`, wildcard/empty `ALLOWED_HOSTS`/`CORS_ALLOWED_ORIGINS`, `CORS_ALLOW_ALL_ORIGINS=True`, SQLite, and blank `DATABASE_URL`); verified `.env` files are untracked and recorded key-only credential inventory + `render.yaml` wildcard note in [PHASE_6_SECURITY_RELIABILITY.md](PHASE_6_SECURITY_RELIABILITY.md); **16/16** passing (`tests/test_security_config.py`).
-- [ ] **6.03** Verify authentication controls across processes. Login, reset, invitation and refresh limits, revocation and logout behavior remain consistent across tabs and workers.
+- [x] **6.03** Verify authentication controls across processes. Login, reset, invitation and refresh limits, revocation and logout behavior remain consistent across tabs and workers. Evidence: added Redis-backed DRF `ScopedRateThrottle` limits (`auth_login`, `auth_recovery`, `auth_refresh`, `auth_invite`) on `LoginView`, `SessionRefreshView`, `ForgotPasswordView`, `ResetPasswordView`, and `InvitationAcceptView`; `tests/test_auth_controls_cross_process.py` proves across two separate OS processes sharing DB + loopback TCP RESP2 Redis that rotated replay, logout, and password reset return `401` and shared throttles return `429` (**1/1** + **8/8** recovery/invite/session + **7/7** frontend `session.test.js`).
 - [ ] **6.04** Protect documents, GPS and selfie evidence. Upload validation, retention, scoped access and expired downloads are tested and the supported web and mobile capture flows have explicit acceptance results.
 - [ ] **6.05** Complete the audit trail. Important writes and reviews show actor, company, target and outcome, sensitive values are masked, and audit failures are observable.
 - [ ] **6.06** Guard destructive and setup commands. Demo, reset and cleanup commands refuse unsafe environments before writes, and deployment scripts remain free of demo-data creation.

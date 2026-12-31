@@ -17,7 +17,7 @@ from openpyxl.utils import get_column_letter
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from common.mixins import PrivateResponseMixin, TenantViewSetMixin
+from common.mixins import PrivateListMixin, PrivateResponseMixin, TenantViewSetMixin
 from common.permissions import HasPermission, IsBusinessMember
 from apps.notifications.services import notify_employee, notify_business_managers
 from .models import Employee, EmployeeDocument, EmploymentHistory
@@ -509,7 +509,7 @@ class EmployeeViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelVi
         })
 
 
-class EmployeeDocumentViewSet(viewsets.ModelViewSet):
+class EmployeeDocumentViewSet(PrivateListMixin, viewsets.ModelViewSet):
     serializer_class = EmployeeDocumentSerializer
     permission_classes = [permissions.IsAuthenticated, IsBusinessMember, HasPermission]
     permission_map = {
@@ -524,7 +524,7 @@ class EmployeeDocumentViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):
             return EmployeeDocument.objects.none()
-        qs = EmployeeDocument.objects.filter(employee__in=self._employees())
+        qs = EmployeeDocument.objects.filter(employee__in=self._employees()).order_by('-created_at', 'pk')
         business = getattr(self.request, 'business', None)
         if not business or not PermissionService.has_permissions(self.request.user, business, ['employee.view_bank']):
             qs = qs.exclude(document_type=EmployeeDocument.DocType.BANK_STATEMENT)
@@ -533,7 +533,9 @@ class EmployeeDocumentViewSet(viewsets.ModelViewSet):
     def get_serializer(self, *args, **kwargs):
         serializer = super().get_serializer(*args, **kwargs)
         if not getattr(self, 'swagger_fake_view', False):
-            serializer.fields['employee'].queryset = self._employees()
+            target = getattr(serializer, 'child', serializer)
+            if 'employee' in target.fields:
+                target.fields['employee'].queryset = self._employees()
         return serializer
 
     def perform_create(self, serializer):

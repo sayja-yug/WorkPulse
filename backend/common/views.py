@@ -66,3 +66,16 @@ class WorkerHealthView(PrivateResponseMixin, APIView):
         http_status = status.HTTP_200_OK if data['status'] == 'healthy' else status.HTTP_503_SERVICE_UNAVAILABLE
         return Response(data, status=http_status)
 
+
+class OperationalMetricsView(PrivateResponseMixin, APIView):
+    """Super-admin operational snapshot covering timing, errors, slow queries, cache, delivery, audit, and alerts."""
+    permission_classes = [IsSuperAdmin]
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        from common.monitoring import operational_snapshot
+        db_status = HealthCheckView._check_database()
+        inspect_workers = request.query_params.get('inspect_workers') in ('1', 'true', 'yes')
+        data = operational_snapshot(db_status=db_status, include_worker_inspect=inspect_workers)
+        return Response(data, status=status.HTTP_200_OK)
+

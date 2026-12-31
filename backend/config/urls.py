@@ -9,7 +9,7 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
-from common.views import HealthCheckView, WorkerHealthView
+from common.views import HealthCheckView, OperationalMetricsView, WorkerHealthView
 
 urlpatterns = [
     # Root health check endpoint for platform monitoring (Render, Pingdom, UptimeRobot)
@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/health/', HealthCheckView.as_view(), name='health-check'),
     path('api/v1/health/', HealthCheckView.as_view(), name='health-check-v1'),
     path('api/v1/health/workers/', WorkerHealthView.as_view(), name='worker-health-v1'),
+    path('api/v1/health/metrics/', OperationalMetricsView.as_view(), name='operational-metrics-v1'),
 
     # Direct auth fallback for requests without /api/v1 prefix
     path('auth/', include('apps.accounts.urls', namespace='legacy_accounts')),

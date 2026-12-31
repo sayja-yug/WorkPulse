@@ -1,4 +1,4 @@
-# Phase 8 — Release and Monitoring (`8.01`–`8.02`, In Progress)
+# Phase 8 — Release and Monitoring (`8.01`–`8.03`, In Progress)
 
 Tracks local release packaging rehearsal, backup/migration/rollback drills, operational monitoring, staging validation, and owner-approved production release.
 
@@ -41,8 +41,24 @@ Tracks local release packaging rehearsal, backup/migration/rollback drills, oper
   - `/api/v1/health/` returns non-`200` for > 60 s post-deploy.
   - Elevated `5xx` error rate (> 1%), `AuditMiddleware` failure counter rising, or payroll/cashbook balance mismatch.
 
+### 8.03 — Operational Monitoring & Alert Response Guide
+- Added `backend/common/monitoring.py` (`record_request()`, `record_slow_query()`, `operational_snapshot()`, `evaluate_alerts()`), aggregating DB health, request timing/errors/slow queries, cache metrics, delivery metrics, audit failures, and Celery queue backlog.
+- Exposed superadmin-only `GET /api/v1/health/metrics/` (`Cache-Control: private, no-store`; optional `?inspect_workers=true`), zero credentials leaked.
+- **Alert Routing Table & Response Guide:**
+
+| Alert Code | Threshold | Severity | Route | Immediate Action |
+| --- | --- | --- | --- | --- |
+| `db_down` | DB check != `connected` | Critical | `pager` | Verify PostgreSQL status, connection count, and `DATABASE_URL`; halt writes if unavailable |
+| `high_5xx_rate` | `> 1%` over ≥ 10 requests | Critical | `pager` | Inspect Sentry + Render logs, check recent deploy, roll back if correlated |
+| `audit_failures` | `failures > 0` | Critical | `pager` | Check DB write health/table space on `audit_logs`; restore audit sink before continuing sensitive operations |
+| `slow_queries` | any query `>= 500 ms` | Warning | `ops-channel` | Run `EXPLAIN (ANALYZE, BUFFERS)` on culprit query; check Phase 3 indexes and `statement_timeout` |
+| `cache_failures` | `errors > 0` or `circuit_skips > 0` | Warning | `ops-channel` | Check Redis reachability; system stays fail-open to PostgreSQL while breaker cools down |
+| `delivery_failures` | `failed > 0` | Warning | `ops-channel` | Inspect SMTP/provider status; replay idempotent tasks once recovered |
+| `worker_backlog_high` | `queue_backlog > 50` | Warning | `ops-channel` | Inspect `/api/v1/health/workers/`; verify Celery worker & Beat health and scale workers if needed |
+
+- **Verified:** **5/5** passing (`test_operational_monitoring.py` + `test_api_contracts.py` OpenAPI validation). *(`backend/tests/` stays local per `.gitignore`.)*
+
 ## Remaining Phase 8 Tasks
 
-- **8.03:** Prepare operational monitoring.
 - **8.04:** Validate an authorized staging release.
 - **8.05:** Perform an owner-approved production release.

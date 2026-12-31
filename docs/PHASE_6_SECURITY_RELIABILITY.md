@@ -1,6 +1,6 @@
-# Phase 6 — Security and Reliability (`6.01`–`6.05`, In Progress)
+# Phase 6 — Security and Reliability (`6.01`–`6.06`, Complete)
 
-Tracks role/tenant access verification, safe startup config, auth controls across workers, document/GPS/selfie evidence protection, audit trails, and destructive command guards.
+Phase 6 is **complete**. Zero database schema or data migrations were introduced.
 
 ## Completed Tasks
 
@@ -64,6 +64,10 @@ Tracks role/tenant access verification, safe startup config, auth controls acros
   - Added thread-safe `AuditMiddleware.metrics_snapshot()` (`recorded`, `failures`) and structured error logging so audit sink failures are observable without breaking primary business writes.
 - **Verified:** **9/9** passing (`test_audit_trail.py` + `test_role_tenant_matrix.py`).
 
-## Remaining Phase 6 Tasks
-
-- **6.06:** Guard destructive and setup commands.
+### 6.06 — Destructive & Demo Command Guards
+- Added shared `backend/common/command_guards.py` (`require_safe_local_environment()`):
+  - Refuses `production` settings modules, non-loopback PostgreSQL hosts, and `DEBUG=False` outside test settings **before any database write**.
+  - Requires explicit `--confirm` on destructive `clean_slate` even locally.
+- Wired into `clean_slate.py`, `seed_demo_data.py`, `seed_role_accounts.py`, and `seed_trinetra.py`.
+- Verified deployment scripts (`backend/build.sh`, `backend/Dockerfile`, `render.yaml`, `docker-compose.yml`) never invoke demo-seeding or destructive commands.
+- **Verified:** **11/11** passing (`tests/test_command_guards.py`).

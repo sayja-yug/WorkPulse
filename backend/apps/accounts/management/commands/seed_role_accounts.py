@@ -17,6 +17,8 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        from common.command_guards import require_safe_local_environment
+        require_safe_local_environment('seed_role_accounts')
         self.stdout.write(self.style.NOTICE('Initializing roles, permissions and plans...'))
         from django.core.management import call_command
         call_command('init_system')

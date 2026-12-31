@@ -19,7 +19,16 @@ from apps.subscriptions.models import Subscription
 class Command(BaseCommand):
     help = 'Wipe all demo accounts and transactional data, leaving a clean slate for real user registration'
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--confirm',
+            action='store_true',
+            help='Explicitly confirm wiping all accounts and transactional rows on a local database.',
+        )
+
     def handle(self, *args, **options):
+        from common.command_guards import require_safe_local_environment
+        require_safe_local_environment('clean_slate', require_confirm=True, confirmed=options.get('confirm', False))
         self.stdout.write(self.style.WARNING('Cleaning up all demo data...'))
 
         # Delete transactional records

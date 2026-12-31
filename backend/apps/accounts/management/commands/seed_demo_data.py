@@ -30,6 +30,8 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        from common.command_guards import require_safe_local_environment
+        require_safe_local_environment('seed_demo_data')
         self.stdout.write(self.style.NOTICE('Starting WorkPulse Demo Data Seeding...'))
 
         # 1. Seed Global Permissions

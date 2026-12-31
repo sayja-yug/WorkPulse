@@ -1,4 +1,4 @@
-# Phase 6 — Security and Reliability (`6.01`–`6.04`, In Progress)
+# Phase 6 — Security and Reliability (`6.01`–`6.05`, In Progress)
 
 Tracks role/tenant access verification, safe startup config, auth controls across workers, document/GPS/selfie evidence protection, audit trails, and destructive command guards.
 
@@ -56,7 +56,14 @@ Tracks role/tenant access verification, safe startup config, auth controls acros
 - **Retention policy note:** private documents & punch evidence stay scoped per company/branch and are removed via soft/hard offboarding retention policies defined before public launch (`S3` private ACL + `AWS_QUERYSTRING_EXPIRE=3600` already enforced when `USE_S3=True`).
 - **Verified:** **5/5** passing (`test_evidence_protection.py` + `test_api_contracts.py` OpenAPI validation).
 
+### 6.05 — Complete Audit Trail
+- Upgraded `AuditMiddleware` in `backend/common/middleware.py`:
+  - **Bug fixed:** now reads `api_request.user` from DRF `renderer_context` so **JWT-authenticated writes** actually record the actor and authorized company.
+  - Logs all mutating requests (`POST`/`PUT`/`PATCH`/`DELETE`) with `metadata.outcome` (`success` / `denied` / `failed`), `status_code`, `path`, target `resource_type`/`resource_id`, and masked payload.
+  - Added recursive `mask_sensitive_data()` (masks passwords, tokens, refresh/access JWTs, authorization, bank account/IFSC/PAN/Aadhaar/UPI, API keys, OTP/CVV; converts non-JSON objects safely).
+  - Added thread-safe `AuditMiddleware.metrics_snapshot()` (`recorded`, `failures`) and structured error logging so audit sink failures are observable without breaking primary business writes.
+- **Verified:** **9/9** passing (`test_audit_trail.py` + `test_role_tenant_matrix.py`).
+
 ## Remaining Phase 6 Tasks
 
-- **6.05:** Complete the audit trail.
 - **6.06:** Guard destructive and setup commands.

@@ -1,4 +1,4 @@
-# Phase 8 — Release and Monitoring (`8.01`–`8.03`, In Progress)
+# Phase 8 — Release and Monitoring (`8.01`–`8.03` Complete; `8.04`–`8.05` Awaiting Owner Dashboards)
 
 Tracks local release packaging rehearsal, backup/migration/rollback drills, operational monitoring, staging validation, and owner-approved production release.
 
@@ -58,7 +58,18 @@ Tracks local release packaging rehearsal, backup/migration/rollback drills, oper
 
 - **Verified:** **5/5** passing (`test_operational_monitoring.py` + `test_api_contracts.py` OpenAPI validation). *(`backend/tests/` stays local per `.gitignore`.)*
 
-## Remaining Phase 8 Tasks
-
-- **8.04:** Validate an authorized staging release.
-- **8.05:** Perform an owner-approved production release.
+### 8.04 & 8.05 — Staging & Production Release Readiness (Action Needed in Owner Dashboards)
+- **Config hardened in repo (`render.yaml`):**
+  - Added `JWT_SIGNING_KEY` (`generateValue: true`) so JWT signing is rotated independently of `SECRET_KEY`.
+  - Replaced wildcard `CORS_ALLOWED_ORIGINS="https://*.vercel.app,http://localhost:5173"` with explicit origin `https://work-pulse-ecru.vercel.app` (satisfies Phase 6.02 `validate_production_config()` startup guard).
+- **Live probe results (read-only, zero test data created):**
+  - `https://work-pulse-ecru.vercel.app` → **`DEPLOYMENT_NOT_FOUND`** on Vercel (update `CORS_ALLOWED_ORIGINS` if your live Vercel URL changed).
+  - No `render` or `vercel` CLI is installed locally, and `backend/.env` no longer sets `DATABASE_URL` (note: all **3.05** schema-only migrations were already applied and verified on `workpulse_db_renewal` with zero pending migrations and zero data changes).
+- **Remaining Owner Steps to Complete `8.04` (Staging) & `8.05` (Production):**
+  1. **Staging (`8.04`):** Create isolated Render staging web service + Postgres (+ Redis if testing multi-worker cache/Celery) and Vercel preview deploy. Set strong rotated `SECRET_KEY`, `JWT_SIGNING_KEY`, exact `ALLOWED_HOSTS`, exact `CORS_ALLOWED_ORIGINS`, `USE_SQLITE=False`, `DEBUG=False`, `DJANGO_SETTINGS_MODULE=config.settings.production`. Verify `/api/v1/health/` → `200`, login/company switch, and `/api/v1/health/metrics/` (as superadmin).
+  2. **Production (`8.05`):**
+     - Take a pre-release Render PostgreSQL snapshot/backup.
+     - Deploy exact GitHub `master` revision to Render (`build.sh` runs `migrate --check`, zero demo seeding) and Vercel (`frontend/`, `npm run build`).
+     - Run read-only checks only: `GET /api/v1/health/` (`200`), `GET /api/v1/businesses/public-list/` (`200`), superadmin `GET /api/v1/health/metrics/` (`overall_status: healthy`), and confirm zero unexpected `5xx` errors or audit failures.
+     - Do **not** add test/demo data in production.
+     - If any **8.02** stop condition triggers, roll back Render deploy to previous commit immediately.

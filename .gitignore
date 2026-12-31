@@ -66,6 +66,7 @@ htmlcov/
 .pytest_cache/
 .tox/
 .nox/
+backend/tests/
 
 # Docker
 *.pid

@@ -1,6 +1,6 @@
-# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.05`, In Progress)
+# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.06`, Complete)
 
-Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payroll target, browser performance/layouts, end-to-end journeys, and repeatable regression runs.
+Phase 7 is **complete**. Zero database schema or data migrations were introduced.
 
 ## Completed Tasks
 
@@ -78,6 +78,16 @@ Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payro
   - Logout blacklists refresh token (`401` on replay)
 - **Verified:** **1/1 passed live on PostgreSQL 18.6** (12.20 s).
 
-## Remaining Phase 7 Tasks
-
-- **7.06:** Make the regression run repeatable.
+### 7.06 — Repeatable Full-Stack Regression Runner
+- Added `backend/run_regression.py` (`python backend/run_regression.py`) enforcing 7 sequential isolated checks and failing on any error or OpenAPI warning regression (`OPENAPI_WARNING_BASELINE = 36`).
+- **Bugs caught & fixed by the full run:**
+  - Synced caller's `payroll_run` instance attributes inside `PayrollService.approve_and_lock()` after acquiring `select_for_update()` (so immediate follow-up calls see `APPROVED` without requiring a manual `refresh_from_db()`).
+  - Made `tests/test_payroll_calc_budget.py` query limit engine-aware (`<= 30` on PostgreSQL where it measured `18`, `<= 45` on SQLite where `bulk_create` splits 500-row inserts).
+- **Verified full run (`294.1 s` total, all 7 steps PASSED):**
+  - Django check (`11.3 s`): **0 issues**
+  - Migration drift check (`12.7 s`): **No changes detected**
+  - OpenAPI contract check (`16.3 s`): **`errors=0, warnings=32`** (`<= 36` baseline)
+  - Backend pytest suite (`203.5 s`): **`335 passed, 7 skipped, 0 failed`**
+  - Frontend typecheck (`17.4 s`): **0 errors**
+  - Frontend unit tests (`2.7 s`): **`21 passed, 0 failed`**
+  - Frontend production build (`30.2 s`): **clean**

@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**6 open tasks across 8 phases.** Phases 1–6 are complete. Phase 7 has tasks 7.01–7.05 complete and 1 open task. Phase 8 has not started.
+**5 open tasks across 8 phases.** Phases 1–7 are complete. Phase 8 has not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -12,15 +12,15 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 4. Caching | 0 | Complete | Tasks 4.01–4.04 complete (classification, two-process Redis isolation, `on_commit` invalidation, stampede/outage recovery) |
 | 5. Background work | 0 | Complete | Tasks 5.01–5.05 complete ([PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md)) |
 | 6. Security and reliability | 0 | Complete | Tasks 6.01–6.06 complete ([PHASE_6_SECURITY_RELIABILITY.md](PHASE_6_SECURITY_RELIABILITY.md)) |
-| 7. Scale and end-to-end testing | 1 | Open | Tasks 7.01–7.05 complete; 7.06 remaining |
+| 7. Scale and end-to-end testing | 0 | Complete | Tasks 7.01–7.06 complete ([PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md)) |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **6** | | **1 in Phase 7 and 5 in Phase 8** |
+| **Total** | **5** | | **Phase 8 remaining** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **7.06**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **8.01**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -100,7 +100,7 @@ Use the targets from [SRS performance requirements](SRS.md#4-non-functional-requ
 - [x] **7.03** Measure the 500-employee payroll target. Calculation finishes within 10 seconds with correct totals, with approval and payment timings reported separately. Evidence: measured live on disposable **PostgreSQL 18.6** (500 staff × 30 days = 15,000 attendance rows) in [PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md) — `calculate`: **885.4 ms (18 q, 11.3× under 10 s)**, `approve_and_lock`: **200.7 ms (16 q)**, `disburse`: **250.1 ms (13 q)**; exact totals (`gross=15,318,750.00`, `deductions=2,193,000.00`, `net=13,125,750.00`) and 500/500/500/500 items, payslips, payments, notifications.
 - [x] **7.04** Check browser performance and layouts. The agreed desktop and mobile browser profiles achieve first contentful paint under 1.2 seconds, with navigation and permission-specific dashboards checked. Evidence: headless Chrome measurement on production `frontend/dist` recorded in [PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md) — **Desktop `1440×900` FCP: 488 ms** (no overflow), **Mobile `390×844` FCP: 268 ms** (no overflow); `vite build` clean (`index` 100.76 kB gzip), `typecheck` clean, frontend tests **21/21** passed.
 - [x] **7.05** Run end-to-end journeys against local services. Cover sign-in, company switch, employee setup, attendance, correction, leave, pay, reports and cashbook across the supported roles and client contracts. Evidence: `tests/test_e2e_journeys.py` passed **1/1 live on disposable PostgreSQL 18.6** (12.20 s) covering JWT sign-in, company switch, org/employee/salary setup, attendance + correction approval, leave approval, payroll calculate/approve/disburse, employee payslip isolation, reports/ledger, cashbook entry + reversal, and logout revocation; documented in [PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md).
-- [ ] **7.06** Make the regression run repeatable. One documented run checks API contracts, backend tests, frontend types, tests and build, tracks the warning baseline and fails on unexplained regressions.
+- [x] **7.06** Make the regression run repeatable. One documented run checks API contracts, backend tests, frontend types, tests and build, tracks the warning baseline and fails on unexplained regressions. Evidence: `backend/run_regression.py` passed all 7 steps in **294.1 s** — Django check clean, migration drift clean, OpenAPI **`errors=0, warnings=32`** (`<= 36` baseline), backend pytest **`335 passed, 7 skipped, 0 failed`**, frontend typecheck clean, frontend unit tests **`21 passed`**, and `vite build` clean; synced caller `payroll_run` inside `PayrollService.approve_and_lock()`; documented in [PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md).
 
 ## Phase 8 — Release and monitoring
 

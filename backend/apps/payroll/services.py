@@ -632,6 +632,7 @@ class PayrollService:
     @classmethod
     @transaction.atomic
     def approve_and_lock(cls, payroll_run, approved_by):
+        caller_run = payroll_run
         payroll_run = PayrollRun.objects.select_for_update().get(pk=payroll_run.pk)
         if payroll_run.status in (PayrollRun.Status.APPROVED, PayrollRun.Status.LOCKED):
             raise ValidationError({'status': ['Payroll run is already approved or locked.']})
@@ -659,6 +660,11 @@ class PayrollService:
         payroll_run.approved_by = approved_by
         payroll_run.locked_at = timezone.now()
         payroll_run.save(update_fields=['status', 'approved_by', 'locked_at', 'updated_at'])
+        if caller_run is not payroll_run:
+            caller_run.status = payroll_run.status
+            caller_run.approved_by = payroll_run.approved_by
+            caller_run.locked_at = payroll_run.locked_at
+            caller_run.updated_at = payroll_run.updated_at
 
         payroll_run.items.update(status=PayrollItem.Status.APPROVED)
 

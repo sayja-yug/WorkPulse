@@ -1,6 +1,6 @@
-# Phase 5 — Background Work (`5.01`–`5.04`, In Progress)
+# Phase 5 — Background Work (`5.01`–`5.05`, Complete)
 
-Tracks Celery worker/scheduler setup, retry-safe delivery, scheduled maintenance, exports, and background payroll evaluation.
+Phase 5 is **complete**. Zero database schema or data migrations were introduced.
 
 ## Completed Tasks
 
@@ -41,6 +41,11 @@ Tracks Celery worker/scheduler setup, retry-safe delivery, scheduled maintenance
   - 500-staff `approve_and_lock()` + batched `Payslip` creation (`bulk_create`): **144.5 ms** (budget: < 10 s); printable JSON slips served via `PrivateResponseMixin` (`private, no-store`, paginated).
 - **Verified:** **6/6** passing (`test_export_payslip_budget.py`, `test_bounded_reads.py`).
 
-## Remaining Phase 5 Tasks
-
-- **5.05:** Evaluate background payroll calculation.
+### 5.05 — Background Payroll Calculation Evaluation
+- **Measured decision — retain synchronous calculation** (atomic single-transaction rollback, immediate missing-salary validation, zero orphaned-job risk):
+  - Benchmarked live on disposable **PostgreSQL 18.6** (`tests/test_payroll_calc_budget.py`) with **500 employees × 30 days = 15,000 attendance records**:
+    - Wall-clock time: **2,509.0 ms (2.51 s)** — **4× faster than the 10 s SRS target**.
+    - SQL query count: **20 queries** (O(1) batched).
+    - Totals: `gross=15,318,750.00`, `net=13,125,750.00` — identical on repeat calculation (500 `PayrollItem` rows).
+  - Re-evaluate background Celery calculation only if single-company runs exceed ~1,500–2,000 staff.
+- **Verified:** **1/1** passing live on disposable PostgreSQL 18.6.

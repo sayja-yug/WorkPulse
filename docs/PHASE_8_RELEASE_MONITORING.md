@@ -1,4 +1,4 @@
-# Phase 8 — Release and Monitoring (`8.01`, In Progress)
+# Phase 8 — Release and Monitoring (`8.01`–`8.02`, In Progress)
 
 Tracks local release packaging rehearsal, backup/migration/rollback drills, operational monitoring, staging validation, and owner-approved production release.
 
@@ -17,9 +17,32 @@ Tracks local release packaging rehearsal, backup/migration/rollback drills, oper
   - `frontend/Dockerfile` uses `npm install`; consider switching to `npm ci` once `package-lock.json` is verified in clean builds.
   - Replace the wildcard `https://*.vercel.app` in `render.yaml`'s `CORS_ALLOWED_ORIGINS` with the exact production frontend URL (per **6.02**) before Render release.
 
+### 8.02 — Local Backup, Migration & Rollback Drill
+- **Environment:** disposable local **PostgreSQL 18.6** (`run_disposable_pg_check.py`) with `pg_dump -Fc` and `pg_restore` into a separate empty database (`workpulse_restore_drill`). Zero real/remote databases touched.
+- **Measured Recovery Drill Results:**
+
+| Step | Time (ms) | Notes |
+| --- | ---: | --- |
+| `pg_dump -Fc` backup | **792.9 ms** | `252,514 B` (~246.6 kB) custom-format archive |
+| Rollback migrations (`0002 → 0001`) | **2,836.0 ms** | `attendance`, `expenses`, `payroll`; balances & payslips intact |
+| Re-forward migrations (`0001 → 0002`) | **1,178.5 ms** | Indexes restored cleanly |
+| `pg_restore` into empty DB | **2,911.2 ms** | **< 3 s local RTO** (network/volume time scales with DB size) |
+
+- **Restored integrity verified exact:** `businesses=1`, `employees=1`, `attendance=1`, `payroll_runs=1`, `payslips=1`, `cash_transactions=2`, `gross=30,187.50`, `net=25,087.50`, `cash_balance=37,499.50`.
+- **Standard Rollback Runbook:**
+  1. Freeze writes / put maintenance notice if mid-incident.
+  2. Roll back code deploy on Render to previous known-good Git commit.
+  3. Reverse only incompatible schema migrations (`manage.py migrate <app> <prev> --noinput`).
+  4. If data corruption occurred, restore pre-release `pg_dump -Fc` backup into a clean DB, verify row counts & financial balances (`SELECT count(*)`, `payroll_runs` totals, `cash_transactions` net), then swap connection string.
+  5. Re-run `GET /api/v1/health/` and read-only smoke checks.
+- **Release Stop Conditions (halt rollout immediately if any trigger):**
+  - `manage.py check --deploy` or `migrate --check` exits non-zero.
+  - Pre-release backup missing, unreadable, or restore test fails.
+  - `/api/v1/health/` returns non-`200` for > 60 s post-deploy.
+  - Elevated `5xx` error rate (> 1%), `AuditMiddleware` failure counter rising, or payroll/cashbook balance mismatch.
+
 ## Remaining Phase 8 Tasks
 
-- **8.02:** Rehearse backup, migration and rollback locally.
 - **8.03:** Prepare operational monitoring.
 - **8.04:** Validate an authorized staging release.
 - **8.05:** Perform an owner-approved production release.

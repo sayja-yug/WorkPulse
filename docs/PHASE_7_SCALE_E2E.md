@@ -1,4 +1,4 @@
-# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.03`, In Progress)
+# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.04`, In Progress)
 
 Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payroll target, browser performance/layouts, end-to-end journeys, and repeatable regression runs.
 
@@ -56,8 +56,18 @@ Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payro
 - **Totals verified exact:** `gross=15,318,750.00`, `deductions=2,193,000.00`, `net=13,125,750.00` (`gross - deductions == net`).
 - **Row counts verified exact:** `items=500`, `payslips=500`, `payments=500`, `notifications=500`.
 
+### 7.04 — Browser Performance and Layouts
+- **Production build (`vite build`, 27.08 s):** `index.html` 1.14 kB (0.61 kB gzip), CSS 55.02 kB (10.56 kB gzip), entry JS 315.32 kB (100.76 kB gzip), lazy `Dashboard` chunk 420.41 kB (116.12 kB gzip); all routes code-split cleanly.
+- **Headless Google Chrome (`--headless=new`) against built SPA (`frontend/dist`):**
+
+| Profile | FCP (ms) | DCL (ms) | Load (ms) | Horizontal overflow | < 1,200 ms |
+| --- | ---: | ---: | ---: | --- | --- |
+| Desktop (`1440×900`) | **488 ms** | 359 ms | 360 ms | `false` | **PASS** |
+| Mobile (`390×844`) | **268 ms** | 138 ms | 139 ms | `false` | **PASS** |
+
+- **Verified:** `npm run typecheck` **0 errors**, `node --test src/api/*.test.js` **21/21 passed**, `vite build` clean. Authenticated permission-specific navigation/dashboard checks run via unit & API RBAC tests (`test_role_tenant_matrix.py`, `session.test.js`); full end-to-end journeys follow in **7.05**.
+
 ## Remaining Phase 7 Tasks
 
-- **7.04:** Check browser performance and layouts.
 - **7.05:** Run end-to-end journeys against local services.
 - **7.06:** Make the regression run repeatable.

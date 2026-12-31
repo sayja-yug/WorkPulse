@@ -1,4 +1,4 @@
-# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.02`, In Progress)
+# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.03`, In Progress)
 
 Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payroll target, browser performance/layouts, end-to-end journeys, and repeatable regression runs.
 
@@ -44,9 +44,20 @@ Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payro
 - **Result:** **18/20 (90.0%)** routes meet warm `p95 < 150 ms` (vs 95% SRS target).
 - **Gap note (honestly recorded):** `Reports overview` (22 q, 542.56 ms p95) and `Monthly ledger` (18 q, 472.17 ms p95) aggregate across 6,000 attendance rows / multi-table finance data in-request and are the top follow-up optimization candidates (SQL pushdown or short-TTL scoped caching). Minor warning noted: `ExpenseCategory` list pagination lacks explicit `.order_by()`.
 
+### 7.03 — 500-Employee Payroll Lifecycle Target
+- **Environment:** disposable local **PostgreSQL 18.6** (`run_disposable_pg_check.py`), **500 employees** (350 hourly, 150 monthly) × **30 days = 15,000 attendance records**, all linked to user accounts.
+
+| Stage | Time (ms) | SQL queries | Target |
+| --- | ---: | ---: | --- |
+| `calculate` | **885.4 ms** | 18 | **PASS (< 10,000 ms, 11.3× headroom)** |
+| `approve_and_lock` | **200.7 ms** | 16 | Separate timing reported |
+| `disburse` | **250.1 ms** | 13 | Separate timing reported |
+
+- **Totals verified exact:** `gross=15,318,750.00`, `deductions=2,193,000.00`, `net=13,125,750.00` (`gross - deductions == net`).
+- **Row counts verified exact:** `items=500`, `payslips=500`, `payments=500`, `notifications=500`.
+
 ## Remaining Phase 7 Tasks
 
-- **7.03:** Measure the 500-employee payroll target (< 10 s).
 - **7.04:** Check browser performance and layouts.
 - **7.05:** Run end-to-end journeys against local services.
 - **7.06:** Make the regression run repeatable.

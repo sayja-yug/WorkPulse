@@ -58,10 +58,11 @@ copy .env.example .env.local   # Configure VITE_API_BASE_URL
 npm run dev
 ```
 
-### Repeatable Verification
+### Backend Checks (Local)
 ```bash
 cd backend
-python run_regression.py       # Django checks, migration drift, OpenAPI, pytest, frontend typecheck/tests/build
+python manage.py check
+python manage.py migrate --check
 ```
 
 ## Project Structure

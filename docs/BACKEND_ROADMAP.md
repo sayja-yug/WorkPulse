@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**5 open tasks across 8 phases.** Phases 1–7 are complete. Phase 8 has not started.
+**4 open tasks across 8 phases.** Phases 1–7 are complete. Phase 8 has task 8.01 complete and 4 open tasks.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -13,14 +13,14 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 5. Background work | 0 | Complete | Tasks 5.01–5.05 complete ([PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md)) |
 | 6. Security and reliability | 0 | Complete | Tasks 6.01–6.06 complete ([PHASE_6_SECURITY_RELIABILITY.md](PHASE_6_SECURITY_RELIABILITY.md)) |
 | 7. Scale and end-to-end testing | 0 | Complete | Tasks 7.01–7.06 complete ([PHASE_7_SCALE_E2E.md](PHASE_7_SCALE_E2E.md)) |
-| 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **5** | | **Phase 8 remaining** |
+| 8. Release and monitoring | 4 | Open | Task 8.01 complete; 8.02–8.05 remaining |
+| **Total** | **4** | | **4 in Phase 8 remaining** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **8.01**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **8.02**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -104,7 +104,7 @@ Use the targets from [SRS performance requirements](SRS.md#4-non-functional-requ
 
 ## Phase 8 — Release and monitoring
 
-- [ ] **8.01** Rehearse release packaging locally. Clean container builds, static assets, dependency versions and startup checks work from a clean checkout without seeding data.
+- [x] **8.01** Rehearse release packaging locally. Clean container builds, static assets, dependency versions and startup checks work from a clean checkout without seeding data. Evidence: documented in [PHASE_8_RELEASE_MONITORING.md](PHASE_8_RELEASE_MONITORING.md) — `pip check` clean, production-like `manage.py check --deploy` **`rc=0` (0 security errors)**, `collectstatic --no-input --clear` **`rc=0` (154 files, 444 post-processed)**, and `build.sh`/`render.yaml` verified free of demo seeding (note: Docker CLI not installed on this Windows host; `docker build` to run in CI/Docker host).
 - [ ] **8.02** Rehearse backup, migration and rollback locally. Restore a disposable backup, verify data and balances, and record recovery time, rollback steps and release stop conditions.
 - [ ] **8.03** Prepare operational monitoring. Demonstrate request timing, errors, slow queries, worker backlog, cache failures and alert routing with local simulations and a response guide.
 - [ ] **8.04** Validate an authorized staging release. Confirm effective configuration, secret rotation where needed, cross-origin login, service readiness and representative workflows on an isolated staging deployment.

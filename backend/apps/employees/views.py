@@ -327,6 +327,8 @@ class EmployeeViewSet(PrivateResponseMixin, TenantViewSetMixin, viewsets.ModelVi
         )
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         response['Access-Control-Expose-Headers'] = 'Content-Disposition'
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
         return response
 
     @action(detail=False, methods=['get'], url_path='sample-template')

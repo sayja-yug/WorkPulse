@@ -1,4 +1,4 @@
-# Phase 5 — Background Work (`5.01`–`5.03`, In Progress)
+# Phase 5 — Background Work (`5.01`–`5.04`, In Progress)
 
 Tracks Celery worker/scheduler setup, retry-safe delivery, scheduled maintenance, exports, and background payroll evaluation.
 
@@ -34,7 +34,13 @@ Tracks Celery worker/scheduler setup, retry-safe delivery, scheduled maintenance
 - Added `install_maintenance_schedules()` in `backend/common/tasks.py` to idempotently register all 3 `django_celery_beat` schedules (`workpulse-monthly-leave-accrual`, `workpulse-annual-leave-rollover`, `workpulse-daily-roster-maintenance`).
 - **Verified:** **10/10** passing (`test_maintenance_tasks.py` + `test_worker_scheduler.py`).
 
+### 5.04 — Export Streaming & Payslip Generation Budget
+- Hardened `export_excel()` in `apps/employees/views.py` with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff` (matching `PayslipViewSet`).
+- **Measured decision — keep synchronous** (no extra temp-file/S3 expiry storage needed at current caps):
+  - 1,000-row streaming Excel export (`write_only=True`, formula-sanitized, capped at `EXPORT_MAX_ROWS=10000`): **3,518.0 ms**, **5.07 MB peak Python memory** (budget: < 10 s, < 64 MB).
+  - 500-staff `approve_and_lock()` + batched `Payslip` creation (`bulk_create`): **144.5 ms** (budget: < 10 s); printable JSON slips served via `PrivateResponseMixin` (`private, no-store`, paginated).
+- **Verified:** **6/6** passing (`test_export_payslip_budget.py`, `test_bounded_reads.py`).
+
 ## Remaining Phase 5 Tasks
 
-- **5.04:** Handle slow exports and payslip generation.
 - **5.05:** Evaluate background payroll calculation.

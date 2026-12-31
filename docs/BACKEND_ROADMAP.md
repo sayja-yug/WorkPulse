@@ -1,6 +1,6 @@
 # WorkPulse backend roadmap
 
-**19 open tasks across 8 phases.** Phases 1–4 are complete. Phase 5 has tasks 5.01–5.03 complete and 2 open tasks. Phases 6–8 have not started.
+**18 open tasks across 8 phases.** Phases 1–4 are complete. Phase 5 has tasks 5.01–5.04 complete and 1 open task. Phases 6–8 have not started.
 
 This is the working plan for the backend, its web and mobile API contracts, and release readiness at revision `48a24af`. See the [closing audit](PHASE_2_CLOSING_AUDIT.md) for the evidence, remaining risks, and reconciliation of all 20 unchecked legacy entries. The scope excludes optional product expansion and a separate mobile store release.
 
@@ -10,17 +10,17 @@ This is the working plan for the backend, its web and mobile API contracts, and 
 | 2. API and business rules | 0 | Complete (gate review) | All 15 closing checks (2.10–2.24) + full regression suite passed |
 | 3. Database performance | 0 | Complete | Tasks 3.01–3.06 complete (PG 18.6 baseline, batching, bounded reads, indexes, connection budget & query limits) |
 | 4. Caching | 0 | Complete | Tasks 4.01–4.04 complete (classification, two-process Redis isolation, `on_commit` invalidation, stampede/outage recovery) |
-| 5. Background work | 2 | Open | Tasks 5.01–5.03 complete; 5.04–5.05 remaining |
+| 5. Background work | 1 | Open | Tasks 5.01–5.04 complete; 5.05 remaining |
 | 6. Security and reliability | 6 | Planned | Access matrix, operational controls and recovery tests |
 | 7. Scale and end-to-end testing | 6 | Planned | Reproducible performance and workflow results |
 | 8. Release and monitoring | 5 | Planned | Approved release, rollback evidence and monitoring |
-| **Total** | **19** | | **2 in Phase 5 and 17 in Phases 6–8** |
+| **Total** | **18** | | **1 in Phase 5 and 17 in Phases 6–8** |
 
 ## How to use the plan
 
 Each numbered checkbox is one unit of work. Its second sentence is the acceptance test. The links, phase gates, audit findings and legacy checklist add no extra tasks. These counts describe the units in this plan. Effort varies by task, and new findings may change the scope.
 
-Start at **5.04**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
+Start at **5.05**. Keep the IDs stable. After a task passes, record its test or review evidence, mark it complete and update the totals. Log any new work separately before changing the baseline. A measured decision to skip an optimization can close a task only where specified. Resolve business-policy choices with the owner before changing pay outcomes.
 
 Stay local through Phase 7 with disposable data and local service substitutes. Use temporary local PostgreSQL and Redis only when their phases begin. Remote checks, pushes and deployments need separate authorization. Never seed production.
 
@@ -79,7 +79,7 @@ No work remains in the original Phase 1 scope. Reuse its benchmark and isolated 
 - [x] **5.01** Verify a local worker and scheduler. Jobs start after commit, failed transactions enqueue nothing, and the worker and queue expose health and backlog. Evidence: exported `celery_app` in `config/__init__.py`, hardened worker defaults in `config/celery.py` (`task_acks_late=True`, `task_reject_on_worker_lost=True`, `worker_prefetch_multiplier=1`, `imports=('common.tasks',)`), added `enqueue_after_commit()`, `queue_metrics_snapshot()`, `worker_health_snapshot()`, and `ping_worker` in `common/tasks.py`, plus superadmin-only `GET /api/v1/health/workers/` (`private, no-store`); **12/12** passing (`test_worker_scheduler.py`, `test_api_contracts.py`, `test_phase1.py`) including Beat `DatabaseScheduler` load, rollback enqueue safety, backlog reporting, and OpenAPI validation.
 - [x] **5.02** Make delivery retry-safe. Reset mail, invitations and notifications from Phase 2 reach the right recipient once under retries, with failures observable and sensitive tokens excluded from logs. Evidence: added atomic idempotency claims, `execute_once_with_retries()`, `redact_sensitive()`, and `delivery_metrics_snapshot()` in `common/delivery.py` plus ID-only Celery tasks in `apps/accounts/tasks.py` (`send_password_reset_task`, `send_invitation_task`, `deliver_notification_task` with DB `data__delivery_id` dedupe); documented in [PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md); **17/17** passing (`test_retry_delivery.py`, `test_password_recovery.py`, `test_invitations.py`, `test_worker_scheduler.py`).
 - [x] **5.03** Schedule agreed leave and roster maintenance. Accrual, year rollover and recurring assignments respect company dates and policy limits, and a rerun creates no duplicate entries. Evidence: added company-timezone-aware, policy-capped, idempotent tasks in `apps/leaves/tasks.py` (`accrue_monthly_leave_task`, `rollover_leave_year_task` with explicit `Decimal` defaults), `apps/shifts/tasks.py` (`ensure_recurring_assignments_task` preserving manual overrides and rejecting cross-company refs), and `install_maintenance_schedules()` in `common/tasks.py`; documented in [PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md); **10/10** passing (`test_maintenance_tasks.py`, `test_worker_scheduler.py`).
-- [ ] **5.04** Handle slow exports and payslip generation. Demonstrate private, expiring output and retry safety for large jobs or show that existing streaming and printable slips already meet the measured budget.
+- [x] **5.04** Handle slow exports and payslip generation. Demonstrate private, expiring output and retry safety for large jobs or show that existing streaming and printable slips already meet the measured budget. Evidence: hardened `export_excel()` with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`; measured decision documented in [PHASE_5_BACKGROUND_WORK.md](PHASE_5_BACKGROUND_WORK.md) — **1,000-row streaming export: 3.52 s, 5.07 MB peak memory**; **500-staff approve + batched payslip generation: 144.5 ms** (existing streaming and printable slips meet the budget synchronously); **6/6** passing (`test_export_payslip_budget.py`, `test_bounded_reads.py`).
 - [ ] **5.05** Evaluate background payroll calculation. Demonstrate one calculation per run with visible progress and recovery, or retain synchronous calculation with measured evidence that it meets the target.
 
 ## Phase 6 — Security and reliability

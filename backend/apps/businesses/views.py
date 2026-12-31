@@ -174,24 +174,31 @@ class BusinessViewSet(PrivateListMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], permission_classes=[permissions.IsAuthenticated, IsBusinessMember])
     def stats(self, request, pk=None):
+        from apps.branches.models import Branch, Department
+        from apps.employees.models import Employee
+
         business = self.get_object()
+        branches = Branch.objects.filter(business=business)
+        departments = Department.objects.filter(business=business)
+        employees = Employee.objects.filter(business=business)
+
         if not request.user.is_superuser:
             from apps.accounts.services import PermissionService
             if PermissionService.is_branch_scoped(request.user, business):
                 branch_ids = PermissionService.get_accessible_branch_ids(request.user, business)
                 stats = {
                     'branches_count': len(branch_ids),
-                    'departments_count': business.departments.count(),
-                    'employees_count': business.employees.filter(branch_id__in=branch_ids, status='ACTIVE').count(),
-                    'total_employees': business.employees.filter(branch_id__in=branch_ids).count()
+                    'departments_count': departments.count(),
+                    'employees_count': employees.filter(branch_id__in=branch_ids, status='ACTIVE').count(),
+                    'total_employees': employees.filter(branch_id__in=branch_ids).count()
                 }
                 return Response({'success': True, 'data': stats})
 
         stats = {
-            'branches_count': business.branches.count(),
-            'departments_count': business.departments.count(),
-            'employees_count': business.employees.filter(status='ACTIVE').count(),
-            'total_employees': business.employees.count()
+            'branches_count': branches.count(),
+            'departments_count': departments.count(),
+            'employees_count': employees.filter(status='ACTIVE').count(),
+            'total_employees': employees.count()
         }
         return Response({'success': True, 'data': stats})
 

@@ -1,4 +1,4 @@
-# Phase 7 — Scale and End-to-End Testing (`7.01`, In Progress)
+# Phase 7 — Scale and End-to-End Testing (`7.01`–`7.02`, In Progress)
 
 Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payroll target, browser performance/layouts, end-to-end journeys, and repeatable regression runs.
 
@@ -14,9 +14,38 @@ Tracks real PostgreSQL concurrency, normal-load read latency, 500-employee payro
   - Simultaneous `approve_and_lock()` calls → 1 success, 1 error, single `Payslip` created
   - 5 distinct concurrent cashbook entries + 2 duplicate-reference retries (`CONC-REF-1`) → exact 6 rows, 1 deduped reference, exact `₹600.00` balance
 
+### 7.02 — Normal-Load Read Performance (Cold & Warm)
+- **Environment:** disposable local **PostgreSQL 18.6** (`run_disposable_pg_check.py`), **200 employees**, **6,000 attendance rows**, 1,000 punches, 60 history rows, 100 cash transactions, 50 approved expenses, 1 payroll run, Phase 3.05 indexes active. 1 cold + 10 warm requests per route.
+- **Real bug found & fixed:** `GET /api/v1/businesses/{id}/stats/` threw **500 `AttributeError`** (`business.branches` → `TenantModel` generates `branchs`). Fixed in `apps/businesses/views.py` to query `Branch`, `Department`, and `Employee` directly.
+
+| Route | Max Q | Cold ms | Warm p50 ms | Warm p95 ms | < 150 ms |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Health | 1 | 2,387.38 | 2.23 | 3.07 | PASS |
+| Branches | 11 | 218.18 | 48.24 | 54.08 | PASS |
+| Departments | 9 | 54.50 | 37.06 | 56.60 | PASS |
+| Designations | 9 | 53.57 | 38.84 | 55.99 | PASS |
+| Shifts | 6 | 31.34 | 35.72 | 45.24 | PASS |
+| Holidays | 8 | 35.79 | 36.62 | 46.22 | PASS |
+| Business stats | 10 | 45.84 | 34.83 | 44.39 | PASS |
+| Employees list | 9 | 111.52 | 74.60 | 99.70 | PASS |
+| Employee detail | 9 | 59.94 | 56.91 | 71.40 | PASS |
+| Employment history | 8 | 62.22 | 51.16 | 58.72 | PASS |
+| Attendance register | 12 | 68.74 | 55.84 | 65.93 | PASS |
+| Attendance history | 13 | 87.85 | 67.65 | 80.60 | PASS |
+| Dashboard punches | 11 | 53.63 | 57.70 | 76.10 | PASS |
+| Reports overview | 22 | 462.68 | 329.47 | 542.56 | **SLOW** |
+| Payroll runs | 8 | 38.79 | 42.80 | 48.76 | PASS |
+| Provisional statements | 13 | 121.83 | 134.87 | 139.88 | PASS *(was 215.87 in 3.02)* |
+| Expenses list | 7 | 45.78 | 44.04 | 53.46 | PASS |
+| Expense categories | 7 | 37.98 | 36.52 | 60.79 | PASS |
+| Monthly ledger | 18 | 327.89 | 325.98 | 472.17 | **SLOW** |
+| Audit logs | 5 | 23.27 | 20.56 | 25.22 | PASS |
+
+- **Result:** **18/20 (90.0%)** routes meet warm `p95 < 150 ms` (vs 95% SRS target).
+- **Gap note (honestly recorded):** `Reports overview` (22 q, 542.56 ms p95) and `Monthly ledger` (18 q, 472.17 ms p95) aggregate across 6,000 attendance rows / multi-table finance data in-request and are the top follow-up optimization candidates (SQL pushdown or short-TTL scoped caching). Minor warning noted: `ExpenseCategory` list pagination lacks explicit `.order_by()`.
+
 ## Remaining Phase 7 Tasks
 
-- **7.02:** Measure normal-load read performance (target: 95% < 150 ms).
 - **7.03:** Measure the 500-employee payroll target (< 10 s).
 - **7.04:** Check browser performance and layouts.
 - **7.05:** Run end-to-end journeys against local services.
